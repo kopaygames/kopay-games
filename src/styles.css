@@ -1,0 +1,56 @@
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap');
+
+:root{font-family:Manrope,system-ui,sans-serif;color:#f5f3ff;background:#090912;font-synthesis:none;text-rendering:optimizeLegibility;font-optical-sizing:auto;font-weight:500;--purple:#8b5cf6;--cyan:#22d3ee}
+*{box-sizing:border-box}
+body{margin:0;min-width:320px;background:radial-gradient(ellipse at 50% 5%,#201738 0%,#090912 45%);overflow-x:hidden}
+button,a{font:inherit}
+.noise{position:fixed;inset:0;pointer-events:none;opacity:.035;z-index:5;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E")}
+.topbar{height:82px;padding:0 7vw;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #ffffff12;position:relative;z-index:2}
+.brand{display:flex;align-items:center;gap:12px;color:#f5f3ff;text-decoration:none;font-size:15px;font-weight:800;letter-spacing:.08em}
+.brand i,.brand-mini i{font-style:normal;color:var(--purple)}
+.brand-mark{height:31px;width:31px;border:1px solid var(--purple);display:grid;place-items:center;color:#fff;font-size:19px;box-shadow:0 0 22px #8b5cf633}
+.top-meta,.eyebrow,.hero-foot,.card-top,.card-bottom,.section-count,footer{font-size:10px;letter-spacing:.16em;font-weight:800;color:#9792aa}
+.live-dot,.eyebrow span{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:9px;box-shadow:0 0 12px var(--cyan)}
+.version{margin-left:18px;color:var(--purple)}
+main{max-width:1440px;margin:auto}
+.hero{min-height:600px;padding:112px 10vw 55px;position:relative;overflow:hidden}
+.eyebrow{color:var(--cyan);position:relative;z-index:1}
+.hero h1{font-size:clamp(72px,11vw,150px);line-height:.88;letter-spacing:-.09em;margin:28px 0 25px;font-weight:800;position:relative;z-index:1}
+.hero h1 span{color:transparent;-webkit-text-stroke:1px #a78bfa;text-shadow:0 0 55px #8b5cf622}
+.hero-copy{font-size:15px;line-height:1.9;color:#aaa5ba;position:relative;z-index:1}
+.hero-actions{display:flex;gap:12px;margin-top:35px;position:relative;z-index:1}
+.primary,.secondary{border:0;padding:16px 21px;font-size:12px;font-weight:800;cursor:pointer;transition:.2s}
+.primary{background:var(--purple);color:white;box-shadow:0 8px 35px #8b5cf633}
+.primary span{padding-left:20px;font-size:18px}
+.primary:hover{transform:translateY(-3px);box-shadow:0 12px 40px #8b5cf666}
+.secondary{background:#ffffff0a;border:1px solid #ffffff26;color:#f5f3ff}
+.secondary:hover{border-color:var(--cyan);color:var(--cyan)}
+.hero-foot{display:flex;gap:35px;margin-top:80px;color:#6d687d;font-size:9px}
+.orb{position:absolute;border-radius:50%;filter:blur(1px);pointer-events:none}
+.orb-one{width:390px;height:390px;right:9%;top:100px;border:1px solid #8b5cf622;box-shadow:inset 0 0 90px #8b5cf611,0 0 120px #8b5cf611}
+.orb-two{width:260px;height:260px;right:14%;top:165px;border:1px solid #22d3ee22;box-shadow:0 0 90px #22d3ee0a}
+.games-section{padding:80px 7vw 100px;background:#0d0c18;border-top:1px solid #ffffff12}
+.section-head{display:flex;justify-content:space-between;align-items:end;margin-bottom:35px}
+.section-head h2{font-size:clamp(25px,4vw,48px);letter-spacing:-.06em;margin:12px 0 0}
+.section-head h2 span{color:var(--purple)}
+.section-count{padding-bottom:7px}.section-count span{color:#555065}
+.game-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:13px}
+.game-card{min-height:220px;padding:23px;background:linear-gradient(145deg,#19172a,#11101b);border:1px solid #ffffff12;display:flex;flex-direction:column;position:relative;overflow:hidden;transition:.25s}
+.game-card:hover{transform:translateY(-5px);border-color:#ffffff35}
+.game-card:after{content:'';position:absolute;width:140px;height:140px;border-radius:50%;right:-55px;top:45px;filter:blur(55px);opacity:.2}
+.violet:after{background:#8b5cf6}.cyan:after{background:#22d3ee}.pink:after{background:#ec4899}.orange:after{background:#f97316}.blue:after{background:#3b82f6}.gold:after{background:#fbbf24}
+.card-top,.card-bottom{display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#777187;position:relative;z-index:1}
+.game-icon{font-size:21px;color:#c4b5fd}
+.game-card h3{font-size:22px;letter-spacing:-.05em;margin:38px 0 7px;position:relative;z-index:1}
+.game-card p{color:#9993aa;font-size:12px;line-height:1.7;margin:0 0 25px;max-width:270px;position:relative;z-index:1}
+.card-bottom{margin-top:auto;color:#625d70;font-size:8px}
+footer{padding:25px 7vw;display:flex;justify-content:space-between;gap:15px;border-top:1px solid #ffffff12;font-size:8px;color:#676276}
+.brand-mini{font-size:11px;color:#eee;font-weight:800}
+.modal{position:fixed;inset:0;background:#05050bd9;z-index:10;display:grid;place-items:center;padding:20px}
+.modal.hidden{display:none}
+.modal-box{position:relative;width:min(480px,100%);padding:38px;background:#17152a;border:1px solid #8b5cf655;box-shadow:0 20px 100px #0009}
+.close{position:absolute;right:17px;top:12px;background:none;border:0;color:#aaa;font-size:28px;cursor:pointer}
+.modal-box h2{font-size:30px;letter-spacing:-.06em;margin:18px 0 12px}
+.modal-box p{color:#aaa5ba;font-size:13px;line-height:1.8;margin-bottom:25px}
+@media(max-width:800px){.hero{padding:100px 7vw 45px;min-height:560px}.orb-one{right:-170px;top:100px}.orb-two{right:-110px}.game-grid{grid-template-columns:repeat(2,1fr)}.games-section{padding:65px 5vw 75px}.topbar{padding:0 5vw}}
+@media(max-width:540px){.topbar{height:68px}.top-meta{font-size:8px}.hero{padding-top:90px}.hero h1{font-size:clamp(69px,18vw,100px)}.hero-copy{font-size:13px}.desktop{display:none}.hero-actions{flex-direction:column;align-items:stretch;max-width:280px}.hero-foot{gap:13px;flex-wrap:wrap;margin-top:58px;font-size:8px}.game-grid{grid-template-columns:1fr}.game-card{min-height:195px}.section-head{align-items:start;gap:10px;flex-direction:column}.section-count{align-self:end}footer{flex-wrap:wrap}}

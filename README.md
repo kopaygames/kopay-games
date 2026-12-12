@@ -28,6 +28,8 @@
 2. Выполни миграцию `supabase/migrations/202612120001_initial_schema.sql` в Supabase SQL Editor.
 3. После неё выполни `supabase/migrations/202612120002_room_lifecycle.sql`.
 4. Затем выполни `supabase/migrations/202612120003_host_and_game_timing.sql`. Она удалит HOST из состава игроков в уже созданных комнатах и переведёт их на отдельную роль ведущего.
+5. Затем выполни `supabase/migrations/202612120003_host_screen_and_game_settings.sql`. Она включает отдельный экран ведущего и настройки игр.
+6. После неё выполни `supabase/migrations/202612120004_game_runtime.sql`. Она добавляет игровые этапы, очки, приватные ответы и контентные наборы для шести мини-игр.
 5. Затем выполни `supabase/migrations/202612120004_game_runtime.sql`. Она добавляет игровые этапы, очки, приватные ответы и контентные наборы для шести мини-игр.
 
 ## Локальный запуск

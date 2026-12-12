@@ -126,7 +126,7 @@ function openRoomModal(mode) {
   const codeInput = document.querySelector('#room-code-input')
   if (codeInput) {
     codeInput.addEventListener('input', function () {
-      codeInput.value = codeInput.value.replace(/\\D/g, '').slice(0, 6)
+      codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6)
     })
   }
 

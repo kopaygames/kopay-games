@@ -301,6 +301,16 @@ export async function hostPrepareQuizSecret(matchGameId, roundNo, questionId) {
   if (error) throw error
 }
 
+export async function getReactionSchedule(matchGameId, roundNo) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('get_reaction_schedule', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo
+  })
+  if (error) throw error
+  return data
+}
+
 export async function hostShowDrawHint(matchGameId, roundNo) {
   ensureSupabase()
   const { data, error } = await supabase.rpc('host_show_draw_hint', {

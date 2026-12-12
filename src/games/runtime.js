@@ -1035,7 +1035,17 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     if (gameKey === 'draw-guess' && game.phase_key === 'drawing-guessing') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'bluff-master' && game.phase_key === 'story') {
       if (state.story_submitted) return runHostAction('start-bluff-vote',snapshot,session,onRefresh,onToast)
-      return runHostAction('reveal-round',snapshot,session,onRefresh,onToast)
+      const skippedState = Object.assign({}, state, {
+        stage: 'round-results',
+        round_result: {
+          title: 'Раунд пропущен',
+          description: 'Рассказчик не успел отправить историю. В этом раунде очки не начисляются.',
+          scores: {}
+        }
+      })
+      await hostSetGamePhase(game.id, 'round-results', null, skippedState, 'revealing')
+      await refresh()
+      return
     }
     if (gameKey === 'bluff-master' && game.phase_key === 'vote') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'quiz-chaos' && game.phase_key === 'question') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)

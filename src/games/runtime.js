@@ -2,6 +2,7 @@ import {
   hostStartMatchGame,
   hostSetGamePhase,
   hostAutoSelectArtistWord,
+  hostAutoSelectHeroChoice,
   hostPickAdultFunnyPrompt,
   hostPickAdultWhatScenario,
   hostPauseMatchGame,
@@ -1005,8 +1006,12 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     if (gameKey === 'bluff-master' && game.phase_key === 'vote') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'quiz-chaos' && game.phase_key === 'question') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'what-would-you-do' && game.phase_key === 'hero-choice') {
-      if (state.hero_choice_submitted) return runHostAction('start-predictions',snapshot,session,onRefresh,onToast)
-      return runHostAction('reveal-round',snapshot,session,onRefresh,onToast)
+      if (!state.hero_choice_submitted) {
+        await hostAutoSelectHeroChoice(game.id,Number(state.round_no || 1))
+        const refreshed = onRefresh ? await onRefresh() : snapshot
+        return runHostAction('start-predictions',refreshed || snapshot,session,onRefresh,onToast)
+      }
+      return runHostAction('start-predictions',snapshot,session,onRefresh,onToast)
     }
     if (gameKey === 'what-would-you-do' && game.phase_key === 'predictions') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'reaction-battle' && game.phase_key === 'signal') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)

@@ -174,14 +174,25 @@ export async function setPlayerReady(roomId, isReady) {
 
 export async function updateRoomSettings(roomId, settings) {
   ensureSupabase()
+  const existingResult = await supabase
+    .from('rooms')
+    .select('settings')
+    .eq('id', roomId)
+    .single()
+  if (existingResult.error) throw existingResult.error
+  const existingSettings = existingResult.data?.settings || {}
+
   const { data, error } = await supabase.rpc('update_room_settings', {
     p_room_id: roomId,
     p_settings: { game_durations: settings.game_durations || settings }
   })
   if (error) throw error
-  if (settings.content_mode || settings.game_options) {
-    await hostSetRoomGameOptions(roomId, settings.content_mode || 'all', settings.game_options || {})
-  }
+
+  // The legacy timing RPC replaces the settings object. Restore the independent
+  // age mode and drawing-hint option immediately after saving timing values.
+  const contentMode = settings.content_mode || existingSettings.content_mode || 'all'
+  const gameOptions = settings.game_options || existingSettings.game_options || { draw_hints: true }
+  await hostSetRoomGameOptions(roomId, contentMode, gameOptions)
   return data
 }
 

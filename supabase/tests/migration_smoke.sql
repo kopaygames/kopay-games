@@ -881,6 +881,11 @@ BEGIN
        SELECT 1 FROM jsonb_array_elements(v_options) AS option
        WHERE option ->> 'id'=v_word ->> 'word_id'
      )
+     OR NOT EXISTS (
+       SELECT 1
+       FROM jsonb_array_elements_text(coalesce(v_public -> 'used_content_ids','[]'::jsonb)) used_id(value)
+       WHERE used_id.value=v_word ->> 'word_id'
+     )
      OR v_public ? 'answer' OR v_public ? 'word_id' THEN
     RAISE EXCEPTION 'Drawing timeout fallback failed or exposed the secret word';
   END IF;
@@ -1018,6 +1023,23 @@ BEGIN
   END IF;
 
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  SELECT public_state INTO v_public FROM public.match_games WHERE id=v_game;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements_text(coalesce(v_public -> 'used_content_ids','[]'::jsonb)) used_id(value)
+    WHERE used_id.value=v_word_id
+  ) THEN
+    RAISE EXCEPTION 'The selected drawing word was not added to match history';
+  END IF;
+  v_submit := public.host_prepare_draw_word_options(v_game,2,'easy');
+  IF EXISTS (
+    SELECT 1
+    FROM jsonb_array_elements_text(v_submit -> 'word_option_ids') option_id(value)
+    WHERE option_id.value=v_word_id
+  ) THEN
+    RAISE EXCEPTION 'The same drawing word was offered again in the next round';
+  END IF;
+
   PERFORM public.host_set_game_phase(
     v_game,'drawing-guessing',60,
     jsonb_build_object('round_no',1,'artist_player_id',v_artist,'stage','drawing-guessing')

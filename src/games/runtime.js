@@ -1044,75 +1044,104 @@ function bindCanvas(root, context) {
   let activeStroke = null
   let color = '#292B2A'
   let size = 7
+  let saveQueue = Promise.resolve()
+  const maxStrokes = 60
+  const maxPoints = 64
   const ctx = canvas.getContext('2d')
+
+  const paintStroke = (stroke) => {
+    const points = stroke.points || []
+    if (!points.length) return
+    ctx.beginPath()
+    ctx.strokeStyle = stroke.color
+    ctx.lineWidth = stroke.width
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    points.forEach((point,index) => {
+      const x = point.x * canvas.width
+      const y = point.y * canvas.height
+      if (!index) ctx.moveTo(x,y)
+      else ctx.lineTo(x,y)
+    })
+    if (points.length === 1) {
+      ctx.lineTo(points[0].x * canvas.width + 0.1, points[0].y * canvas.height + 0.1)
+    }
+    ctx.stroke()
+  }
+
   const paint = () => {
     ctx.clearRect(0,0,canvas.width,canvas.height)
     ctx.fillStyle = '#fffdf5'
     ctx.fillRect(0,0,canvas.width,canvas.height)
-    strokes.forEach((stroke) => {
-      const points = stroke.points || []
-      if (!points.length) return
-      ctx.beginPath()
-      ctx.strokeStyle = stroke.color
-      ctx.lineWidth = stroke.width
-      ctx.lineCap = 'round'
-      ctx.lineJoin = 'round'
-      points.forEach((point,index) => {
-        const x = point.x * canvas.width
-        const y = point.y * canvas.height
-        if (!index) ctx.moveTo(x,y)
-        else ctx.lineTo(x,y)
-      })
-      if (points.length === 1) {
-        ctx.lineTo(points[0].x * canvas.width + 0.1, points[0].y * canvas.height + 0.1)
-      }
-      ctx.stroke()
-    })
-    if (activeStroke) {
-      ctx.beginPath()
-      ctx.strokeStyle = activeStroke.color
-      ctx.lineWidth = activeStroke.width
-      ctx.lineCap = 'round'
-      ctx.lineJoin = 'round'
-      activeStroke.points.forEach((point,index) => {
-        const x = point.x * canvas.width
-        const y = point.y * canvas.height
-        if (!index) ctx.moveTo(x,y)
-        else ctx.lineTo(x,y)
-      })
-      ctx.stroke()
-    }
+    strokes.forEach(paintStroke)
+    if (activeStroke) paintStroke(activeStroke)
   }
-  paint()
+
   const position = (event) => {
     const rect = canvas.getBoundingClientRect()
     return {
-      x: Math.max(0,Math.min(1,(event.clientX - rect.left) / rect.width)),
-      y: Math.max(0,Math.min(1,(event.clientY - rect.top) / rect.height))
+      x: Number(Math.max(0,Math.min(1,(event.clientX - rect.left) / rect.width)).toFixed(4)),
+      y: Number(Math.max(0,Math.min(1,(event.clientY - rect.top) / rect.height)).toFixed(4))
     }
   }
+
+  const addPoint = (point) => {
+    if (!activeStroke) return
+    const points = activeStroke.points
+    const last = points[points.length - 1]
+    const dx = (point.x - last.x) * canvas.width
+    const dy = (point.y - last.y) * canvas.height
+    if ((dx * dx) + (dy * dy) < 9) return
+    if (points.length >= maxPoints) {
+      activeStroke.points = points.filter((_,index) => index % 2 === 0)
+    }
+    activeStroke.points.push(point)
+  }
+
+  const persist = () => {
+    const payloadStrokes = strokes.map((stroke) => ({
+      color:stroke.color,
+      width:stroke.width,
+      points:stroke.points.map((point) => ({x:point.x,y:point.y}))
+    }))
+    saveQueue = saveQueue.catch(() => {}).then(async () => {
+      await submitGameEntry(context.snapshot.currentGame.id,round,'drawing',{strokes:payloadStrokes})
+      if (context.onRefresh) await context.onRefresh()
+    }).catch((error) => {
+      if (context.onToast) context.onToast(error.message || 'Не удалось сохранить рисунок.','error')
+    })
+    return saveQueue
+  }
+
+  const finishStroke = () => {
+    if (!activeStroke) return
+    strokes.push(activeStroke)
+    activeStroke = null
+    if (strokes.length > maxStrokes) strokes.shift()
+    paint()
+    void persist()
+  }
+
+  paint()
   canvas.addEventListener('pointerdown',(event) => {
+    event.preventDefault()
+    if (activeStroke) return
+    if (strokes.length >= maxStrokes) {
+      if (context.onToast) context.onToast('На холсте уже 60 штрихов. Отмени один старый штрих, чтобы продолжить.','error')
+      return
+    }
     canvas.setPointerCapture(event.pointerId)
     activeStroke = { color, width:size, points:[position(event)] }
     paint()
   })
   canvas.addEventListener('pointermove',(event) => {
     if (!activeStroke) return
-    activeStroke.points.push(position(event))
+    addPoint(position(event))
     paint()
   })
-  canvas.addEventListener('pointerup',async () => {
-    if (!activeStroke) return
-    strokes.push(activeStroke)
-    activeStroke = null
-    paint()
-    try {
-      await submitGameEntry(context.snapshot.currentGame.id,round,'drawing',{strokes})
-      if (context.onRefresh) await context.onRefresh()
-    } catch (error) {
-      if (context.onToast) context.onToast(error.message || 'Не удалось сохранить рисунок.','error')
-    }
-  })
+  canvas.addEventListener('pointerup',finishStroke)
+  canvas.addEventListener('pointercancel',finishStroke)
+
   root.querySelectorAll('[data-draw-color]').forEach((button) => {
     button.addEventListener('click',() => {
       color = button.getAttribute('data-draw-color')
@@ -1136,20 +1165,14 @@ function bindCanvas(root, context) {
     })
   })
   root.querySelectorAll('[data-draw-action]').forEach((button) => {
-    button.addEventListener('click',async () => {
+    button.addEventListener('click',() => {
       if (button.getAttribute('data-draw-action') === 'undo') strokes.pop()
       else strokes = []
       paint()
-      try {
-        await submitGameEntry(context.snapshot.currentGame.id,round,'drawing',{strokes})
-        if (context.onRefresh) await context.onRefresh()
-      } catch (error) {
-        if (context.onToast) context.onToast(error.message || 'Не удалось обновить холст.','error')
-      }
+      void persist()
     })
   })
 }
-
 function restoreDrafts(root) {
   root.querySelectorAll('[data-draft-key]').forEach((field) => {
     const gameId = root.getAttribute('data-game-id')

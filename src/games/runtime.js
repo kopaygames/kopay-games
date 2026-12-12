@@ -765,8 +765,7 @@ function calculateRound(snapshot, revealedEntries) {
       }
     })
     if (state.hero_player_id) result[state.hero_player_id] = correct
-    const scenario = WHAT_SCENARIOS.find((item) => item.id === state.scenario_id)
-    title = scenario && scenario.options[Number(heroChoice)] || 'Выбор раскрыт'
+    title = (state.options || [])[Number(heroChoice)] || 'Выбор раскрыт'
     description = 'Правильных предсказаний: ' + correct + '. Главный герой получает по 1 очку за каждое совпадение.'
     answer = title
   } else if (game.game_key === 'reaction-battle') {

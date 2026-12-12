@@ -1304,11 +1304,23 @@ BEGIN
   PERFORM public.host_prepare_bluff_fact(v_game,1,'BF-001');
 
   PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
-  PERFORM public.submit_game_entry(v_game,1,'private-role','{}'::jsonb);
+  v_data := public.submit_game_entry(
+    v_game,1,'private-role',
+    jsonb_build_object('role','admin','truth','forged fact')
+  );
   SELECT payload ->> 'role' INTO v_role FROM public.game_entries
   WHERE match_game_id=v_game AND round_no=1 AND player_id=v_p1 AND entry_key='private-role';
   IF v_role NOT IN ('truth','bluff') THEN
     RAISE EXCEPTION 'The storyteller did not receive a valid private role';
+  END IF;
+  IF v_data ? 'role' OR v_data ->> 'already_assigned' IS NOT NULL THEN
+    RAISE EXCEPTION 'The client was allowed to choose or read the storyteller role in the RPC response';
+  END IF;
+  v_data := public.submit_game_entry(
+    v_game,1,'private-role',jsonb_build_object('role','truth','truth','second attempt')
+  );
+  IF NOT coalesce((v_data ->> 'already_assigned')::boolean,false) THEN
+    RAISE EXCEPTION 'The storyteller could redraw the secret role';
   END IF;
   -- Make the scoring fixture deterministic and verify persuasion as BLUFF.
   UPDATE public.game_entries
@@ -1359,6 +1371,17 @@ BEGIN
   END IF;
   PERFORM public.host_set_game_phase(v_game,'vote',20,
     v_state || jsonb_build_object('stage','vote'));
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(v_game,1,'ballot',jsonb_build_object('choice',v_role));
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'The storyteller was allowed to vote on their own story';
+  END IF;
+
   PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
   PERFORM public.submit_game_entry(v_game,1,'ballot',jsonb_build_object('choice',v_role));
   SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;

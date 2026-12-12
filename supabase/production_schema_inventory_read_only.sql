@@ -146,12 +146,12 @@ union all
 
 select
   'SEQUENCE GRANT',
-  sequence_schema || '.' || sequence_name || ' -> ' || grantee,
+  object_schema || '.' || object_name || ' -> ' || grantee,
   'privileges=' || string_agg(privilege_type, ',' order by privilege_type)
 from information_schema.role_usage_grants
 where object_type='SEQUENCE'
-  and sequence_schema='public'
-group by sequence_schema, sequence_name, grantee
+  and object_schema='public'
+group by object_schema, object_name, grantee
 
 union all
 

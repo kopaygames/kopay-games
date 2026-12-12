@@ -64,6 +64,41 @@ create table if not exists public.game_secrets (
 create index if not exists game_secrets_match_round_idx
   on public.game_secrets(match_game_id, round_no);
 
+
+-- Funny Answers prompts and decoys are stored server-side.
+create table if not exists public.funny_prompt_bank (
+  id text primary key,
+  category text not null check (category in ('absurd','adult-life','work-study','relationships','friends-party','internet','embarrassing','fantasy')),
+  difficulty text not null check (difficulty in ('easy','medium','hard')),
+  question text not null check (char_length(btrim(question)) between 1 and 500),
+  decoys text[] not null check (cardinality(decoys) between 1 and 8)
+);
+alter table public.funny_prompt_bank enable row level security;
+revoke all on public.funny_prompt_bank from anon, authenticated;
+insert into public.funny_prompt_bank(id,category,difficulty,question,decoys) values
+('FA-001','absurd','easy',$q$Что нельзя брать с собой на необитаемый остров?$q$,ARRAY[$d$Инструкцию по сборке дивана.$d$,$d$Соседа, который знает всё лучше тебя.$d$,$d$Пульт от телевизора без телевизора.$d$,$d$Три килограмма уверенности в себе.$d$]),
+('FA-002','absurd','medium',$q$Почему голуби на самом деле следят за людьми?$q$,ARRAY[$d$У них там собственная социальная сеть.$d$,$d$Они собирают отзывы о хлебе.$d$,$d$Это неоплачиваемая стажировка спецслужб.$d$,$d$Они ищут человека, который должен им 17 рублей.$d$]),
+('FA-003','fantasy','hard',$q$Ты стал министром по борьбе с глупостью. Какое первое постановление издашь?$q$,ARRAY[$d$Запретить уверенно говорить о том, чего не знаешь.$d$,$d$Выдать каждому по запасному мозгу на выходные.$d$,$d$Обязать зеркала показывать историю поисковых запросов.$d$,$d$Перевести понедельник на дистанционное обучение.$d$]),
+('FA-004','adult-life','easy',$q$Что первым делом говорит банковское приложение после зарплаты?$q$,ARRAY[$d$Рад был видеть. До следующего месяца.$d$,$d$У нас с тобой есть незакрытые вопросы.$d$,$d$Не привыкай.$d$,$d$Я уже распределило всё без тебя.$d$]),
+('FA-005','adult-life','medium',$q$Самый бесполезный предмет в квартире взрослого человека?$q$,ARRAY[$d$Красивая чашка, из которой нельзя пить.$d$,$d$Инструкция к стиральной машине, написанная шаманом.$d$,$d$Одинокий контейнер без крышки.$d$,$d$Папка с надписью «важное», где лежат чеки за 2019 год.$d$]),
+('FA-006','work-study','easy',$q$Что написать в резюме, если опыта нет, но уверенности хоть отбавляй?$q$,ARRAY[$d$Профессионально открываю новые вкладки.$d$,$d$Умею делать вид, что всё под контролем.$d$,$d$Быстро привыкаю к чужим обязанностям.$d$,$d$Могу смотреть на Excel без страха.$d$]),
+('FA-007','work-study','hard',$q$Почему преподаватель поставил тебе пятёрку за пустую работу?$q$,ARRAY[$d$Он оценил минимализм.$d$,$d$Это была контрольная по невидимому искусству.$d$,$d$Я случайно отправил ему его же конспект.$d$,$d$Моя работа была настолько глубокой, что её не видно.$d$]),
+('FA-008','relationships','medium',$q$Самая странная фраза после первого свидания?$q$,ARRAY[$d$Ты мне нравишься, но моя кошка пока против.$d$,$d$Давай останемся друзьями. У меня закончились деньги.$d$,$d$В следующий раз встретимся без твоего психолога.$d$,$d$Я сохраню чек, на всякий случай.$d$]),
+('FA-010','friends-party','easy',$q$Что обязательно происходит в компании после фразы «я только на часик»?$q$,ARRAY[$d$Кто-то просыпается с чужой курткой.$d$,$d$Появляется план открыть бизнес.$d$,$d$Утром никто не помнит, кто заказал пиццу.$d$,$d$Один человек неожиданно становится диджеем.$d$]),
+('FA-012','internet','easy',$q$Что блогер назовёт «случайностью», хотя готовился к этому месяц?$q$,ARRAY[$d$Спонтанную покупку нового автомобиля.$d$,$d$Неожиданную встречу с самим собой в зеркале.$d$,$d$Случайно попавший в кадр рекламный контракт.$d$,$d$Непредвиденный отпуск на Мальдивах.$d$]),
+('FA-013','internet','hard',$q$Какой заголовок точно заставит открыть видео?$q$,ARRAY[$d$Я три дня разговаривал с холодильником. Вот что он ответил.$d$,$d$Вы не поверите, что произошло с моим носком.$d$,$d$Я проверил, можно ли жить на одной гречке и амбициях.$d$,$d$Моя правая тапка подала на меня в суд.$d$]),
+('FA-014','embarrassing','medium',$q$Как выкрутиться, если ты помахал человеку, который махал не тебе?$q$,ARRAY[$d$Сказать, что проверял подвижность плеча.$d$,$d$Продолжить махать, пока он не ответит.$d$,$d$Сделать вид, что отгоняешь невидимую муху.$d$,$d$Объявить это репетицией прощального жеста.$d$]),
+('FA-015','embarrassing','hard',$q$Как объяснить, почему ты случайно отправил начальнику голосовое на семь минут?$q$,ARRAY[$d$Это аудиокнига по повышению продуктивности.$d$,$d$Я тестировал корпоративную связь на выносливость.$d$,$d$Это был подкаст. Первый выпуск.$d$,$d$Я пытался записать звук тишины, но не получилось.$d$]),
+('FA-016','fantasy','medium',$q$Что первым делом сделает инопланетянин, прилетевший на Землю?$q$,ARRAY[$d$Попросит пароль от Wi-Fi.$d$,$d$Спросит, почему люди добровольно ходят на работу.$d$,$d$Откроет доставку межгалактической пиццы.$d$,$d$Попросит показать, где здесь отдел возврата планет.$d$]),
+('FA-018','work-study','medium',$q$Что нельзя говорить на собеседовании ни при каких обстоятельствах?$q$,ARRAY[$d$Я пришёл проверить, насколько вы уверены в себе.$d$,$d$Я могу приступить после того, как закончится мой отпуск.$d$,$d$Мой главный навык — вовремя исчезать.$d$,$d$Я не опоздал, я создал интригу.$d$]),
+('FA-019','relationships','easy',$q$Самая странная причина расставания?$q$,ARRAY[$d$Ты слишком громко жуёшь мечты.$d$,$d$Наши знаки зодиака не прошли собеседование.$d$,$d$Ты не лайкаешь мои любимые облака.$d$,$d$Моя бабушка сказала, что у тебя подозрительная аура.$d$]),
+('FA-020','friends-party','hard',$q$Что должно быть написано на гербе вашей компании друзей?$q$,ARRAY[$d$Сначала поедим, потом разберёмся.$d$,$d$План был хороший, но мы пришли.$d$,$d$Никто ничего не помнит, но все согласны.$d$,$d$В единстве наша сила, в чате — хаос.$d$]),
+('FA-021','internet','medium',$q$Как понять, что человек слишком много времени проводит в интернете?$q$,ARRAY[$d$Говорит «загрузка» вместо «подожди».$d$,$d$Ставит лайк собственному отражению.$d$,$d$Проверяет Wi-Fi перед тем, как проверить пульс.$d$,$d$Называет родственников по никам.$d$]),
+('FA-022','fantasy','hard',$q$Ты нашёл машину времени. Какая самая бесполезная цель путешествия?$q$,ARRAY[$d$Узнать, кто съел последний кусок пиццы в 2014 году.$d$,$d$Предупредить себя, что не стоит покупать тот диван.$d$,$d$Проверить, действительно ли в прошлом было меньше дедлайнов.$d$,$d$Вернуться на пять минут назад и не говорить эту фразу.$d$]),
+('FA-024','adult-life','hard',$q$Что бы ты написал на памятнике своей молодости?$q$,ARRAY[$d$Здесь лежат все мои планы на понедельник.$d$,$d$Он хотел многое, но сначала прилёг.$d$,$d$Был полон энергии. Потом пришли счета.$d$,$d$Слишком рано понял, что такое коммуналка.$d$])
+on conflict (id) do update set category=excluded.category,difficulty=excluded.difficulty,question=excluded.question,decoys=excluded.decoys;
+
+
 alter table public.game_secrets
   drop constraint if exists game_secrets_secret_key_check;
 alter table public.game_secrets
@@ -1147,6 +1182,11 @@ begin
     ));
   end loop;
 
+  -- Shuffle the entire deck so decoys are not grouped at the end.
+  select coalesce(jsonb_agg(card order by random()), '[]'::jsonb)
+  into v_cards
+  from jsonb_array_elements(v_cards) card;
+
   insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
   values(p_match_game_id,p_round_no,'funny-cards',jsonb_build_object('cards',v_cards))
   on conflict(match_game_id,round_no,secret_key) do update set payload=excluded.payload;
@@ -1189,11 +1229,13 @@ begin
     raise exception 'Only HOST or the current judge can see anonymous cards';
   end if;
 
-  select payload -> 'cards' into v_cards
-  from public.game_secrets
-  where match_game_id=p_match_game_id
-    and round_no = (select (public_state ->> 'round_no')::integer from public.match_games where id=p_match_game_id)
-    and secret_key='funny-cards';
+  select coalesce(jsonb_agg(card - 'kind' order by random()), '[]'::jsonb)
+  into v_cards
+  from public.game_secrets gs
+  cross join lateral jsonb_array_elements(gs.payload -> 'cards') card
+  where gs.match_game_id=p_match_game_id
+    and gs.round_no = (select (public_state ->> 'round_no')::integer from public.match_games where id=p_match_game_id)
+    and gs.secret_key='funny-cards';
 
   return coalesce(v_cards,'[]'::jsonb);
 end;
@@ -2289,6 +2331,51 @@ begin
   );
 end;
 $adult_what$;
+
+create or replace function public.host_pick_funny_prompt(
+  p_match_game_id uuid, p_round_no integer, p_category text, p_used_ids text[] default '{}'
+)
+returns jsonb language plpgsql security definer
+set search_path = public, auth, pg_temp
+as $funny_prompt$
+declare
+  v_room uuid;
+  v_prompt public.funny_prompt_bank%rowtype;
+  v_payload jsonb;
+begin
+  if p_round_no is null or p_round_no not between 1 and 100 then raise exception 'Invalid round number'; end if;
+  select m.room_id into v_room
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='funny-answers'
+    and mg.phase_key='category-selection' and mg.status='active';
+  if not found or not public.is_room_host(v_room) then
+    raise exception 'Only HOST can pick a Funny Answers prompt';
+  end if;
+
+  select * into v_prompt from public.funny_prompt_bank
+  where category=p_category and not (id=any(coalesce(p_used_ids,'{}'::text[])))
+  order by random() limit 1;
+  if not found then
+    select * into v_prompt from public.funny_prompt_bank
+    where not (id=any(coalesce(p_used_ids,'{}'::text[])))
+    order by random() limit 1;
+  end if;
+  if not found then
+    select * into v_prompt from public.funny_prompt_bank order by random() limit 1;
+  end if;
+  if not found then raise exception 'Funny Answers prompt bank is empty'; end if;
+
+  v_payload := jsonb_build_object(
+    'id',v_prompt.id,'category',v_prompt.category,'difficulty',v_prompt.difficulty,
+    'question',v_prompt.question,'decoys',to_jsonb(v_prompt.decoys)
+  );
+  insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
+  values(p_match_game_id,p_round_no,'funny-prompt',v_payload)
+  on conflict(match_game_id,round_no,secret_key) do update set payload=excluded.payload;
+  return v_payload - 'decoys';
+end;
+$funny_prompt$;
+
 revoke all on function public.host_prepare_draw_word_options(uuid,integer,text) from public,anon;
 revoke all on function public.host_auto_select_artist_word(uuid,integer) from public,anon;
 grant execute on function public.host_auto_select_artist_word(uuid,integer) to authenticated;
@@ -2305,6 +2392,8 @@ grant execute on function public.host_prepare_bluff_fact(uuid,integer,text) to a
 grant execute on function public.host_reveal_bluff_story(uuid,integer) to authenticated;
 grant execute on function public.host_prepare_quiz_secret(uuid,integer,text) to authenticated;
 grant execute on function public.host_show_draw_hint(uuid,integer) to authenticated;
+revoke all on function public.host_pick_funny_prompt(uuid,integer,text,text[]) from public,anon;
+grant execute on function public.host_pick_funny_prompt(uuid,integer,text,text[]) to authenticated;
 revoke all on function public.host_pick_adult_funny_prompt(uuid,integer,text,text[]) from public,anon;
 revoke all on function public.host_pick_adult_what_scenario(uuid,text[]) from public,anon;
 grant execute on function public.host_pick_adult_funny_prompt(uuid,integer,text,text[]) to authenticated;

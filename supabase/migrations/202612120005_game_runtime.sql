@@ -943,7 +943,9 @@ begin
 
     p_payload := jsonb_build_object(
       'choice',p_payload ->> 'choice',
-      'is_correct',v_correct
+      'is_correct',v_correct,
+      -- Tiebreak status comes from HOST's public phase state, never the player.
+      'is_tiebreak',coalesce((v_public_state ->> 'is_tiebreak')::boolean,false)
     );
   end if;
 
@@ -1533,17 +1535,32 @@ begin
       end loop;
 
     elsif v_game_key='quiz-chaos' then
+      with correct_answers as (
+        select
+          quiz_entry.id,
+          quiz_entry.round_no,
+          quiz_entry.player_id,
+          quiz_entry.submitted_at,
+          coalesce((quiz_entry.payload ->> 'is_tiebreak')::boolean,false) as is_tiebreak,
+          row_number() over (
+            partition by quiz_entry.round_no
+            order by quiz_entry.submitted_at,quiz_entry.id
+          ) as correct_place
+        from public.game_entries quiz_entry
+        where quiz_entry.match_game_id=p_match_game_id
+          and quiz_entry.entry_key='quiz-answer'
+          and coalesce((quiz_entry.payload ->> 'is_correct')::boolean,false)
+      )
       select coalesce(sum(
         case
-          when coalesce((quiz_entry.payload ->> 'is_correct')::boolean,false) then
-            case when quiz_entry.round_no % 5=0 then 200 else 100 end
-          else 0
+          when answer.is_tiebreak and answer.correct_place=1 then 1
+          when answer.is_tiebreak then 0
+          when answer.round_no % 5=0 then 200
+          else 100
         end
       ),0)::integer into v_points
-      from public.game_entries quiz_entry
-      where quiz_entry.match_game_id=p_match_game_id
-        and quiz_entry.player_id=v_player.id
-        and quiz_entry.entry_key='quiz-answer';
+      from correct_answers answer
+      where answer.player_id=v_player.id;
 
     elsif v_game_key='what-would-you-do' then
       for v_round in

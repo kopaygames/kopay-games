@@ -731,9 +731,14 @@ BEGIN
   SELECT count(*)::integer INTO v_player_cards
   FROM public.match_games mg,
        LATERAL jsonb_array_elements(mg.public_state -> 'vote_cards') card
-  WHERE mg.id=v_game AND card ->> 'kind'='player';
+  JOIN public.game_entries ge
+    ON ge.match_game_id=mg.id
+   AND ge.round_no=1
+   AND ge.entry_key='answer'
+   AND ge.card_token::text=card ->> 'token'
+  WHERE mg.id=v_game;
   IF v_player_cards <> 2 THEN
-    RAISE EXCEPTION 'Round reveal did not identify both player answers';
+    RAISE EXCEPTION 'Round reveal did not retain the hidden token mapping for both player answers';
   END IF;
 
   IF EXISTS (

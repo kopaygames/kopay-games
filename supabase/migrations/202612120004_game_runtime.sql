@@ -1387,6 +1387,61 @@ begin
 end;
 $$;
 
+create or replace function public.host_auto_select_artist_word(
+  p_match_game_id uuid,
+  p_round_no integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $
+declare
+  v_room uuid;
+  v_artist uuid;
+  v_word_id text;
+  v_word jsonb;
+begin
+  select m.room_id,(mg.public_state ->> 'artist_player_id')::uuid,
+         (mg.public_state -> 'word_option_ids' ->> 0)
+  into v_room,v_artist,v_word_id
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id
+    and mg.game_key='draw-guess'
+    and mg.phase_key='word-selection'
+    and mg.status='active';
+  if not found or not public.is_room_host(v_room) then
+    raise exception 'Only HOST can auto-select the drawing prompt';
+  end if;
+
+  if exists (
+    select 1 from public.game_entries
+    where match_game_id=p_match_game_id and round_no=p_round_no
+      and player_id=v_artist and entry_key='secret-word'
+  ) then
+    return jsonb_build_object('already_selected',true);
+  end if;
+
+  select jsonb_build_object(
+    'answer',answer,
+    'accepted_answers',to_jsonb(accepted_answers),
+    'hint',hint,
+    'word_id',id
+  ) into v_word
+  from public.draw_word_bank where id=v_word_id;
+  if v_word is null then raise exception 'No drawing prompt available'; end if;
+
+  insert into public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+  values(p_match_game_id,p_round_no,v_artist,'secret-word',v_word);
+
+  update public.match_games
+  set public_state=public_state || jsonb_build_object('word_ready',true,'word_auto_selected',true)
+  where id=p_match_game_id;
+
+  return jsonb_build_object('selected',true);
+end;
+$;
+
 create or replace function public.get_artist_draw_word_options(p_match_game_id uuid)
 returns jsonb
 language plpgsql
@@ -1561,6 +1616,8 @@ end;
 $$;
 
 revoke all on function public.host_prepare_draw_word_options(uuid,integer,text) from public,anon;
+revoke all on function public.host_auto_select_artist_word(uuid,integer) from public,anon;
+grant execute on function public.host_auto_select_artist_word(uuid,integer) to authenticated;
 revoke all on function public.get_artist_draw_word_options(uuid) from public,anon;
 revoke all on function public.host_prepare_bluff_fact(uuid,integer,text) from public,anon;
 revoke all on function public.host_reveal_bluff_story(uuid,integer) from public,anon;

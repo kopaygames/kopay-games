@@ -864,10 +864,13 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
       }
     }
 
-    await hostSetGamePhase(game.id, data.phase, data.duration, data.state)
-    if (gameKey === 'draw-guess') await hostPrepareDrawWordOptions(game.id, data.state.round_no, data.state.difficulty)
+    if (gameKey === 'draw-guess') {
+      const preparedWords = await hostPrepareDrawWordOptions(game.id, data.state.round_no, data.state.difficulty)
+      data.state.word_option_ids = preparedWords.word_option_ids || []
+    }
     if (data.prepareBluffFactId) await hostPrepareBluffFact(game.id, data.state.round_no, data.prepareBluffFactId)
     if (data.prepareQuizSecretId) await hostPrepareQuizSecret(game.id, data.state.round_no, data.prepareQuizSecretId)
+    await hostSetGamePhase(game.id, data.phase, data.duration, data.state)
     await refresh()
     return
   }

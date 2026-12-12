@@ -870,7 +870,37 @@ begin
   end if;
 
   if p_entry_key = 'quiz-answer' then
-    if coalesce(p_payload ->> 'choice','') not in ('0','1','2','3') then
+    select payload into v_secret
+    from public.game_secrets
+    where match_game_id=p_match_game_id
+      and round_no=p_round_no
+      and secret_key='quiz-answer';
+
+    if v_secret is null then
+      raise exception 'Quiz answer key was not prepared by HOST';
+    end if;
+
+    if coalesce(p_payload ->> 'choice','') !~ '^[0-3]$' then
+      raise exception 'Choose one of the available quiz answers';
+    end if;
+
+    if coalesce(jsonb_typeof(v_public_state -> 'options'),'') <> 'array'
+       or coalesce(jsonb_array_length(v_public_state -> 'options'),0) not between 2 and 4 then
+      raise exception 'Quiz question options are unavailable';
+    end if;
+
+    if (p_payload ->> 'choice')::integer >= jsonb_array_length(v_public_state -> 'options') then
+      raise exception 'Choose one of the available quiz answers';
+    end if;
+
+    v_correct := (p_payload ->> 'choice')::integer =
+      (v_secret ->> 'correct_option')::integer;
+
+    p_payload := jsonb_build_object(
+      'choice',p_payload ->> 'choice',
+      'is_correct',v_correct
+    );
+  end if;
 
   if p_entry_key = 'judge-vote' then
     select payload -> 'cards' into v_secret
@@ -949,6 +979,20 @@ begin
         where match_game_id = p_match_game_id
           and round_no = p_round_no
           and entry_key = 'ballot'
+      )),
+      true
+    )
+    where id = p_match_game_id;
+  elsif p_entry_key = 'quiz-answer' then
+    update public.match_games
+    set public_state = jsonb_set(
+      public_state,
+      '{quiz_answer_count}',
+      to_jsonb((
+        select count(*) from public.game_entries
+        where match_game_id = p_match_game_id
+          and round_no = p_round_no
+          and entry_key = 'quiz-answer'
       )),
       true
     )

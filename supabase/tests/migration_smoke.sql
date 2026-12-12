@@ -156,6 +156,13 @@ BEGIN
   ) = 0 THEN
     RAISE EXCEPTION 'The final score RPC is not using the server-side scoring implementation';
   END IF;
+
+  IF strpos(
+    pg_get_functiondef('public.start_game_phase(uuid,text,integer)'::regprocedure),
+    'between 3 and 300'
+  ) = 0 THEN
+    RAISE EXCEPTION 'Legacy and runtime phase timers must use the same 3–300 second range';
+  END IF;
 END;
 $$;
 

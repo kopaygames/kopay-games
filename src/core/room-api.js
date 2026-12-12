@@ -69,6 +69,8 @@ export async function getRoomSnapshot(roomId, playerId, isHost = false) {
   let currentGame = null
   let gameEntries = []
   let gameResults = []
+  let drawWordOptions = []
+  let funnyVoteCards = []
 
   if (match?.status === 'voting') {
     let votesQuery = supabase
@@ -118,6 +120,31 @@ export async function getRoomSnapshot(roomId, playerId, isHost = false) {
         .order('submitted_at', { ascending: true })
       if (entriesResult.error) throw entriesResult.error
       gameEntries = entriesResult.data || []
+
+      if (
+        !isHost &&
+        currentGame.game_key === 'draw-guess' &&
+        currentGame.phase_key === 'word-selection' &&
+        currentGame.public_state?.artist_player_id === playerId
+      ) {
+        const wordsResult = await supabase.rpc('get_artist_draw_word_options', {
+          p_match_game_id: currentGame.id
+        })
+        if (wordsResult.error) throw wordsResult.error
+        drawWordOptions = wordsResult.data || []
+      }
+
+      if (
+        currentGame.game_key === 'funny-answers' &&
+        currentGame.phase_key === 'vote' &&
+        (isHost || currentGame.public_state?.judge_player_id === playerId)
+      ) {
+        const cardsResult = await supabase.rpc('get_funny_vote_cards', {
+          p_match_game_id: currentGame.id
+        })
+        if (cardsResult.error) throw cardsResult.error
+        funnyVoteCards = cardsResult.data || []
+      }
     }
   }
 
@@ -130,7 +157,9 @@ export async function getRoomSnapshot(roomId, playerId, isHost = false) {
     selectedGames,
     currentGame,
     gameEntries,
-    gameResults
+    gameResults,
+    drawWordOptions,
+    funnyVoteCards
   }
 }
 
@@ -147,7 +176,72 @@ export async function updateRoomSettings(roomId, settings) {
   ensureSupabase()
   const { data, error } = await supabase.rpc('update_room_settings', {
     p_room_id: roomId,
-    p_settings: settings
+    p_settings: { game_durations: settings.game_durations || settings }
+  })
+  if (error) throw error
+  if (settings.content_mode || settings.game_options) {
+    await hostSetRoomGameOptions(roomId, settings.content_mode || 'all', settings.game_options || {})
+  }
+  return data
+}
+
+export async function hostSetRoomGameOptions(roomId, contentMode = 'all', gameOptions = {}) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_set_room_game_options', {
+    p_room_id: roomId,
+    p_content_mode: contentMode,
+    p_game_options: gameOptions
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostPrepareDrawWordOptions(matchGameId, roundNo, difficulty) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_prepare_draw_word_options', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo,
+    p_difficulty: difficulty
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostPrepareBluffFact(matchGameId, roundNo, factId) {
+  ensureSupabase()
+  const { error } = await supabase.rpc('host_prepare_bluff_fact', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo,
+    p_fact_id: factId
+  })
+  if (error) throw error
+}
+
+export async function hostPrepareQuizSecret(matchGameId, roundNo, questionId) {
+  ensureSupabase()
+  const { error } = await supabase.rpc('host_prepare_quiz_secret', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo,
+    p_question_id: questionId
+  })
+  if (error) throw error
+}
+
+export async function hostShowDrawHint(matchGameId, roundNo) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_show_draw_hint', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostRevealBluffStory(matchGameId, roundNo) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_reveal_bluff_story', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo
   })
   if (error) throw error
   return data
@@ -255,6 +349,15 @@ export async function hostPrepareFunnyCards(matchGameId, roundNo, decoys) {
   })
   if (error) throw error
   return data
+}
+
+export async function getFunnyVoteCards(matchGameId) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('get_funny_vote_cards', {
+    p_match_game_id: matchGameId
+  })
+  if (error) throw error
+  return data || []
 }
 
 export async function hostRevealGameRound(matchGameId, roundNo) {

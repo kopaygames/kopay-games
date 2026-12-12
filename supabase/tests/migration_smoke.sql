@@ -785,3 +785,222 @@ BEGIN
   END IF;
 END;
 $draw_word_smoke$;
+
+
+-- Draw & Guess: word options are artist-only, drawings are bounded, and the
+-- server validates guesses and computes artist/guesser scores.
+DO $draw_flow$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_artist_user uuid := gen_random_uuid();
+  v_first_user uuid := gen_random_uuid();
+  v_second_user uuid := gen_random_uuid();
+  v_artist uuid;
+  v_first uuid;
+  v_second uuid;
+  v_room uuid;
+  v_match uuid;
+  v_game uuid;
+  v_options jsonb;
+  v_word_id text;
+  v_secret jsonb;
+  v_submit jsonb;
+  v_denied boolean := false;
+  v_rejected boolean := false;
+  v_points integer;
+  v_match_points numeric;
+  v_valid_drawing jsonb := jsonb_build_object(
+    'strokes',jsonb_build_array(
+      jsonb_build_object(
+        'color','#292B2A',
+        'width',7,
+        'points',jsonb_build_array(
+          jsonb_build_object('x',0.1,'y',0.2),
+          jsonb_build_object('x',0.3,'y',0.4)
+        )
+      )
+    )
+  );
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_artist_user),(v_first_user),(v_second_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('980001',v_host,'in_match',3)
+  RETURNING id INTO v_room;
+
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_artist_user,'Artist') RETURNING id INTO v_artist;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_first_user,'First Guesser') RETURNING id INTO v_first;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_second_user,'Second Guesser') RETURNING id INTO v_second;
+
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['draw-guess'],1)
+  RETURNING id INTO v_match;
+
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(
+    v_match,'draw-guess',1,'active','word-selection',
+    jsonb_build_object('round_no',1,'artist_player_id',v_artist,'stage','word-selection')
+  )
+  RETURNING id INTO v_game;
+
+  v_submit := public.host_prepare_draw_word_options(v_game,1,'easy');
+  IF jsonb_array_length(v_submit -> 'word_option_ids') <> 3 THEN
+    RAISE EXCEPTION 'HOST did not prepare three secret drawing words';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_artist_user::text,false);
+  v_options := public.get_artist_draw_word_options(v_game);
+  IF jsonb_array_length(v_options) <> 3 THEN
+    RAISE EXCEPTION 'Artist did not receive exactly three word choices';
+  END IF;
+  v_word_id := v_options -> 0 ->> 'id';
+
+  PERFORM set_config('request.jwt.claim.sub',v_first_user::text,false);
+  v_denied := false;
+  BEGIN
+    PERFORM public.get_artist_draw_word_options(v_game);
+  EXCEPTION WHEN raise_exception THEN
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'A non-artist player was allowed to read secret drawing word options';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_artist_user::text,false);
+  PERFORM public.submit_game_entry(
+    v_game,1,'secret-word',jsonb_build_object('word_id',v_word_id)
+  );
+  SELECT payload INTO v_secret
+  FROM public.game_entries
+  WHERE match_game_id=v_game AND round_no=1
+    AND player_id=v_artist AND entry_key='secret-word';
+  IF v_secret ->> 'word_id' <> v_word_id
+     OR v_secret ->> 'answer' IS NULL THEN
+    RAISE EXCEPTION 'Artist secret word was not stored privately by the server';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_set_game_phase(
+    v_game,'drawing-guessing',60,
+    jsonb_build_object('round_no',1,'artist_player_id',v_artist,'stage','drawing-guessing')
+  );
+
+  PERFORM set_config('request.jwt.claim.sub',v_first_user::text,false);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(
+      v_game,1,'drawing',v_valid_drawing
+    );
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'A non-artist player was allowed to submit a drawing';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_artist_user::text,false);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(
+      v_game,1,'drawing',
+      jsonb_build_object(
+        'strokes',jsonb_build_array(
+          jsonb_build_object(
+            'color','#000000',
+            'width',7,
+            'points',jsonb_build_array(jsonb_build_object('x',0.1,'y',0.2))
+          )
+        )
+      )
+    );
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Server accepted an unsupported drawing color';
+  END IF;
+
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(
+      v_game,1,'drawing',
+      jsonb_build_object(
+        'strokes',jsonb_build_array(
+          jsonb_build_object(
+            'color','#292B2A',
+            'width',7,
+            'points',jsonb_build_array(jsonb_build_object('x',1.2,'y',0.2))
+          )
+        )
+      )
+    );
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Server accepted drawing coordinates outside the canvas';
+  END IF;
+
+  PERFORM public.submit_game_entry(v_game,1,'drawing',v_valid_drawing);
+  IF NOT EXISTS (
+    SELECT 1 FROM public.game_entries
+    WHERE match_game_id=v_game AND round_no=1
+      AND player_id=v_artist AND entry_key='drawing'
+      AND jsonb_array_length(payload -> 'strokes')=1
+  ) THEN
+    RAISE EXCEPTION 'Artist drawing was not persisted';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_first_user::text,false);
+  v_submit := public.submit_game_entry(v_game,1,'guess','{"text":"неправильный ответ"}'::jsonb);
+  IF coalesce((v_submit ->> 'is_correct')::boolean,true) THEN
+    RAISE EXCEPTION 'An incorrect drawing guess was marked as correct';
+  END IF;
+
+  v_submit := public.submit_game_entry(
+    v_game,1,'guess',jsonb_build_object('text',v_secret ->> 'answer')
+  );
+  IF NOT coalesce((v_submit ->> 'is_correct')::boolean,false)
+     OR (v_submit ->> 'place')::integer <> 1 THEN
+    RAISE EXCEPTION 'First correct drawing guess did not receive first place';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_second_user::text,false);
+  v_submit := public.submit_game_entry(
+    v_game,1,'guess',jsonb_build_object('text',v_secret ->> 'answer')
+  );
+  IF NOT coalesce((v_submit ->> 'is_correct')::boolean,false)
+     OR (v_submit ->> 'place')::integer <> 2 THEN
+    RAISE EXCEPTION 'Second correct drawing guess did not receive second place';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_reveal_game_round(v_game,1);
+  PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
+
+  SELECT points,match_points INTO v_points,v_match_points
+  FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_first;
+  IF v_points <> 3 OR v_match_points <> 10 THEN
+    RAISE EXCEPTION 'First drawing guess score is incorrect';
+  END IF;
+
+  SELECT points,match_points INTO v_points,v_match_points
+  FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_second;
+  IF v_points <> 2 OR v_match_points <> 6 THEN
+    RAISE EXCEPTION 'Second drawing guess score or tie conversion is incorrect';
+  END IF;
+
+  SELECT points,match_points INTO v_points,v_match_points
+  FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_artist;
+  IF v_points <> 2 OR v_match_points <> 6 THEN
+    RAISE EXCEPTION 'Artist did not receive one point per correct guesser';
+  END IF;
+END;
+$draw_flow$;

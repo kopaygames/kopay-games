@@ -34,12 +34,12 @@ export async function joinRoom(code, nickname) {
   return data
 }
 
-export async function getRoomSnapshot(roomId, playerId) {
+export async function getRoomSnapshot(roomId, playerId, isHost = false) {
   ensureSupabase()
 
   const roomResult = await supabase
     .from('rooms')
-    .select('id, code, status, max_players, created_at')
+    .select('id, code, host_nickname, host_last_seen_at, status, max_players, settings, created_at')
     .eq('id', roomId)
     .single()
 
@@ -47,7 +47,7 @@ export async function getRoomSnapshot(roomId, playerId) {
 
   const playersResult = await supabase
     .from('players')
-    .select('id, user_id, nickname, avatar_id, is_host, is_ready, is_connected, total_score, joined_at')
+    .select('id, user_id, nickname, avatar_id, is_ready, is_connected, total_score, joined_at')
     .eq('room_id', roomId)
     .order('joined_at', { ascending: true })
 
@@ -55,7 +55,7 @@ export async function getRoomSnapshot(roomId, playerId) {
 
   const matchesResult = await supabase
     .from('matches')
-    .select('id, status, selected_game_keys, current_game_position, created_at')
+    .select('id, status, selected_game_keys, current_game_position, settings, created_at')
     .eq('room_id', roomId)
     .order('created_at', { ascending: false })
     .limit(1)
@@ -64,23 +64,31 @@ export async function getRoomSnapshot(roomId, playerId) {
 
   const match = matchesResult.data?.[0] || null
   let myVotes = []
+  let allVotes = []
   let selectedGames = []
 
   if (match?.status === 'voting') {
-    const votesResult = await supabase
+    let votesQuery = supabase
       .from('match_game_votes')
-      .select('game_key')
+      .select(isHost ? 'player_id, game_key' : 'game_key')
       .eq('match_id', match.id)
-      .eq('player_id', playerId)
 
+    if (!isHost) votesQuery = votesQuery.eq('player_id', playerId)
+
+    const votesResult = await votesQuery
     if (votesResult.error) throw votesResult.error
-    myVotes = (votesResult.data || []).map((vote) => vote.game_key)
+
+    if (isHost) {
+      allVotes = votesResult.data || []
+    } else {
+      myVotes = (votesResult.data || []).map((vote) => vote.game_key)
+    }
   }
 
   if (match?.status === 'in_progress' || match?.status === 'finished') {
     const gamesResult = await supabase
       .from('match_games')
-      .select('game_key, position, status')
+      .select('id, game_key, position, status, settings, phase_key, phase_started_at, phase_duration_seconds')
       .eq('match_id', match.id)
       .order('position', { ascending: true })
 
@@ -93,6 +101,7 @@ export async function getRoomSnapshot(roomId, playerId) {
     players: playersResult.data || [],
     match,
     myVotes,
+    allVotes,
     selectedGames
   }
 }
@@ -104,6 +113,16 @@ export async function setPlayerReady(roomId, isReady) {
     p_is_ready: isReady
   })
   if (error) throw error
+}
+
+export async function updateRoomSettings(roomId, settings) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('update_room_settings', {
+    p_room_id: roomId,
+    p_settings: settings
+  })
+  if (error) throw error
+  return data
 }
 
 export async function startMatchVoting(roomId) {
@@ -128,6 +147,17 @@ export async function finalizeGameSelection(matchId) {
   ensureSupabase()
   const { data, error } = await supabase.rpc('finalize_game_selection', {
     p_match_id: matchId
+  })
+  if (error) throw error
+  return data
+}
+
+export async function startMatchGamePhase(matchGameId, phaseKey, durationSeconds) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('start_match_game_phase', {
+    p_match_game_id: matchGameId,
+    p_phase_key: phaseKey,
+    p_duration_seconds: durationSeconds
   })
   if (error) throw error
   return data
@@ -184,6 +214,12 @@ export function watchRoom(roomId, onChange, onStatus) {
       event: '*',
       schema: 'public',
       table: 'match_games'
+    }, onChange)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'match_game_votes',
+      filter: 'match_id=eq.' + roomId
     }, onChange)
     .subscribe((status) => {
       if (onStatus) onStatus(status)

@@ -1180,7 +1180,11 @@ function bindReaction(root, context) {
     button.textContent = 'ЛОЖНЫЙ СИГНАЛ'
   }
   const activate = () => {
-    signalPerformanceAt = performance.now()
+    if (signalPerformanceAt !== null) return
+    // Anchor the local high-resolution clock to the planned local signal time.
+    // Realtime refreshes can re-render this controller; deriving from the
+    // shared phase timestamp prevents them from resetting a player's timer.
+    signalPerformanceAt = signalAt - performance.timeOrigin
     button.classList.remove('is-false-cue')
     button.classList.add('is-armed')
     button.textContent = 'ЖМИ!'

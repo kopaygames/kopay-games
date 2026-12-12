@@ -497,3 +497,11 @@ button:disabled{opacity:.35;cursor:not-allowed;transform:none!important;box-shad
   animation:false-cue-shake .18s ease-in-out 2;
 }
 @keyframes false-cue-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+
+.quiz-visual-prompt{
+  display:grid;place-items:center;min-height:104px;margin:18px 0 12px;padding:18px;
+  border:2px dashed var(--game-accent-2);border-radius:12px;
+  color:var(--game-ink);background:#fff8dc;font-size:clamp(30px,5vw,48px);
+  letter-spacing:.12em;text-align:center;line-height:1.35;
+}
+.quiz-question-top>span{font-size:10px;font-weight:900;letter-spacing:.13em}

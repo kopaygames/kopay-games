@@ -217,6 +217,28 @@ export async function hostAutoSelectArtistWord(matchGameId, roundNo) {
   return data
 }
 
+export async function hostPickAdultFunnyPrompt(matchGameId, roundNo, category, usedIds = []) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_pick_adult_funny_prompt', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo,
+    p_category: category,
+    p_used_ids: usedIds
+  })
+  if (error) throw error
+  return data || { available: false }
+}
+
+export async function hostPickAdultWhatScenario(matchGameId, usedIds = []) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_pick_adult_what_scenario', {
+    p_match_game_id: matchGameId,
+    p_used_ids: usedIds
+  })
+  if (error) throw error
+  return data || { available: false }
+}
+
 export async function hostPrepareBluffFact(matchGameId, roundNo, factId) {
   ensureSupabase()
   const { error } = await supabase.rpc('host_prepare_bluff_fact', {

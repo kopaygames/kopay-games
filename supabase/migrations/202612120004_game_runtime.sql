@@ -583,6 +583,24 @@ begin
   end if;
 
   if p_entry_key = 'secret-word' then
+    if exists (
+      select 1 from public.game_entries
+      where match_game_id=p_match_game_id
+        and round_no=p_round_no
+        and player_id=v_player_id
+        and entry_key='secret-word'
+    ) then
+      return jsonb_build_object('already_selected',true);
+    end if;
+
+    if not exists (
+      select 1
+      from jsonb_array_elements_text(coalesce(v_public_state -> 'word_option_ids','[]'::jsonb)) option_id(value)
+      where option_id.value=p_payload ->> 'word_id'
+    ) then
+      raise exception 'Choose one of the three words prepared for this round';
+    end if;
+
     select jsonb_build_object(
       'answer', answer,
       'accepted_answers', to_jsonb(accepted_answers),

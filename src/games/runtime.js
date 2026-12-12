@@ -1381,8 +1381,8 @@ export function bindGameRuntime(root, context) {
       button.disabled = true
       try {
         if (action === 'draw-bluff-role') {
-          const role = Math.random() < 0.5 ? 'truth' : 'bluff'
-          await submitGameEntry(context.snapshot.currentGame.id,currentRound(context.snapshot),'private-role',{role})
+          // The server assigns the role privately; the browser never chooses it.
+          await submitGameEntry(context.snapshot.currentGame.id,currentRound(context.snapshot),'private-role',{})
           if (context.onRefresh) await context.onRefresh()
           return
         }

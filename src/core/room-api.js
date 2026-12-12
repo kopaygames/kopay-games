@@ -207,6 +207,16 @@ export async function hostPrepareDrawWordOptions(matchGameId, roundNo, difficult
   return data
 }
 
+export async function hostAutoSelectArtistWord(matchGameId, roundNo) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_auto_select_artist_word', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo
+  })
+  if (error) throw error
+  return data
+}
+
 export async function hostPrepareBluffFact(matchGameId, roundNo, factId) {
   ensureSupabase()
   const { error } = await supabase.rpc('host_prepare_bluff_fact', {

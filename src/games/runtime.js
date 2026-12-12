@@ -301,7 +301,7 @@ export function renderServerFinalScoreRows(snapshot) {
     ).join('')
 }
 
-function renderGameHost(snapshot) {
+export function renderGameHost(snapshot) {
   const game = snapshot.currentGame
   if (!game) return '<section class="game-shell"><div class="game-prompt-card"><h2>Игровой экран ожидает следующую игру.</h2></div></section>'
   const def = getGameDefinition(game.game_key)

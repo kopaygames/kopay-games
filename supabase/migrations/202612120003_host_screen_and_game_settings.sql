@@ -240,13 +240,14 @@ declare
   v_fields jsonb;
   v_result jsonb;
 begin
-  if not exists (
-    select 1
-    from public.rooms
-    where id = p_room_id
-      and host_user_id = auth.uid()
-      and status = 'lobby'
-  ) then
+  select coalesce(settings,'{}'::jsonb) into v_result
+  from public.rooms
+  where id = p_room_id
+    and host_user_id = auth.uid()
+    and status = 'lobby'
+  for update;
+
+  if not found then
     raise exception 'Only HOST can edit settings before the match';
   end if;
 
@@ -307,7 +308,7 @@ begin
     end loop;
   end loop;
 
-  v_result := jsonb_build_object('game_durations',v_games);
+  v_result := v_result || jsonb_build_object('game_durations',v_games);
   update public.rooms set settings=v_result where id=p_room_id;
   return v_result;
 end;

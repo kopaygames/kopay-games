@@ -601,7 +601,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
 
   INSERT INTO public.rooms(code,host_user_id,status,max_players)
-  VALUES('960001',v_host,'in_match',3)
+  VALUES('970001',v_host,'in_match',3)
   RETURNING id INTO v_room;
 
   INSERT INTO public.players(room_id,user_id,nickname)

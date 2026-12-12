@@ -23,6 +23,7 @@ import {
 import { getGameDefinition } from './catalog.js'
 
 const reactionSchedules = new Map()
+const drawHintTimers = new Map()
 import {
   FUNNY_CATEGORIES,
   DRAW_WORD_META,
@@ -1448,22 +1449,57 @@ export function bindGameRuntime(root, context) {
   bindCanvas(root,context)
   bindReaction(root,context)
 
-  if (context.session.role === 'host' &&
-      context.snapshot.currentGame.game_key === 'draw-guess' &&
-      context.snapshot.currentGame.phase_key === 'drawing-guessing' &&
-      !currentState(context.snapshot).hint_shown &&
-      context.snapshot.room.settings?.game_options?.draw_hints) {
-    const phase = context.snapshot.currentGame
-    const halfAt = new Date(phase.phase_started_at).getTime() + Number(phase.phase_duration_seconds || 0) * 500
-    const delay = Math.max(0, halfAt - Date.now())
-    window.setTimeout(async () => {
-      try {
-        await hostShowDrawHint(phase.id, currentRound(context.snapshot))
-        if (context.onRefresh) await context.onRefresh()
-      } catch (error) {
-        if (context.onToast) context.onToast(error.message || 'Не удалось показать подсказку.', 'error')
+  const activeGame = context.snapshot.currentGame
+  const isDrawHintHost = context.session.role === 'host' &&
+    activeGame.game_key === 'draw-guess' &&
+    activeGame.phase_key === 'drawing-guessing' &&
+    context.snapshot.room.settings?.game_options?.draw_hints
+  if (isDrawHintHost) {
+    const phase = activeGame
+    const hintKey = phase.id + ':' + String(phase.phase_started_at || '')
+    const hintPrefix = phase.id + ':'
+    const hintShown = Boolean(currentState(context.snapshot).hint_shown)
+
+    for (const [key,timer] of drawHintTimers.entries()) {
+      if (key.startsWith(hintPrefix) && (key !== hintKey || hintShown)) {
+        window.clearTimeout(timer)
+        drawHintTimers.delete(key)
       }
-    }, delay)
+    }
+
+    if (!hintShown && !drawHintTimers.has(hintKey)) {
+      const halfAt = new Date(phase.phase_started_at).getTime() + Number(phase.phase_duration_seconds || 0) * 500
+      const delay = Math.max(0, halfAt - Date.now())
+      const timer = window.setTimeout(async () => {
+        drawHintTimers.delete(hintKey)
+        try {
+          const fresh = context.onRefresh ? await context.onRefresh() : context.snapshot
+          const freshGame = fresh && fresh.currentGame
+          const freshState = freshGame && freshGame.public_state || {}
+          if (
+            !freshGame ||
+            freshGame.id !== phase.id ||
+            freshGame.phase_key !== 'drawing-guessing' ||
+            freshGame.phase_paused_at ||
+            freshState.hint_shown
+          ) return
+
+          await hostShowDrawHint(phase.id, Number(freshState.round_no || currentRound(context.snapshot)))
+          if (context.onRefresh) await context.onRefresh()
+        } catch (error) {
+          if (context.onToast) context.onToast(error.message || 'Не удалось показать подсказку.', 'error')
+        }
+      }, delay)
+      drawHintTimers.set(hintKey,timer)
+    }
+  } else if (context.session.role === 'host' && activeGame.game_key === 'draw-guess') {
+    const hintPrefix = activeGame.id + ':'
+    for (const [key,timer] of drawHintTimers.entries()) {
+      if (key.startsWith(hintPrefix)) {
+        window.clearTimeout(timer)
+        drawHintTimers.delete(key)
+      }
+    }
   }
 }
 

@@ -741,14 +741,14 @@ BEGIN
   END IF;
 
   SELECT count(*)::integer INTO v_player_cards
-  FROM public.match_games mg,
-       LATERAL jsonb_array_elements(mg.public_state -> 'vote_cards') card
-  JOIN public.game_entries ge
-    ON ge.match_game_id=mg.id
-   AND ge.round_no=1
-   AND ge.entry_key='answer'
-   AND ge.card_token::text=card ->> 'token'
-  WHERE mg.id=v_game;
+  FROM public.match_games mg
+  CROSS JOIN LATERAL jsonb_array_elements(mg.public_state -> 'vote_cards') AS cards(card)
+  CROSS JOIN public.game_entries ge
+  WHERE mg.id=v_game
+    AND ge.match_game_id=mg.id
+    AND ge.round_no=1
+    AND ge.entry_key='answer'
+    AND ge.card_token::text=card ->> 'token';
   IF v_player_cards <> 2 THEN
     RAISE EXCEPTION 'Round reveal did not retain the hidden token mapping for both player answers';
   END IF;

@@ -1158,6 +1158,11 @@ BEGIN
   IF v_role NOT IN ('truth','bluff') THEN
     RAISE EXCEPTION 'The storyteller did not receive a valid private role';
   END IF;
+  -- Make the scoring fixture deterministic and verify persuasion as BLUFF.
+  UPDATE public.game_entries
+  SET payload = jsonb_build_object('role','bluff')
+  WHERE match_game_id=v_game AND round_no=1 AND player_id=v_p1 AND entry_key='private-role';
+  v_role := 'bluff';
   PERFORM public.submit_game_entry(v_game,1,'story',jsonb_build_object('text','У осьминога два сердца помогают жабрам, а третье снабжает остальные органы.'));
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
   PERFORM public.host_reveal_bluff_story(v_game,1);
@@ -1168,7 +1173,7 @@ BEGIN
   PERFORM public.host_set_game_phase(v_game,'vote',20,
     v_state || jsonb_build_object('stage','vote'));
   PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
-  PERFORM public.submit_game_entry(v_game,1,'ballot',jsonb_build_object('choice','truth'));
+  PERFORM public.submit_game_entry(v_game,1,'ballot',jsonb_build_object('choice',v_role));
   SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
   IF (v_state ->> 'ballot_count')::integer <> 1
      OR v_state ? 'revealed_fact' THEN
@@ -1186,7 +1191,7 @@ BEGIN
   IF v_points <> 1 THEN RAISE EXCEPTION 'The storyteller did not receive one point for convincing one player'; END IF;
   SELECT points INTO v_points FROM public.player_game_results
   WHERE match_game_id=v_game AND player_id=v_p2;
-  IF v_points <> CASE WHEN v_role='truth' THEN 2 ELSE 0 END THEN
+  IF v_points <> 2 THEN
     RAISE EXCEPTION 'Detective score did not reflect the private storyteller role';
   END IF;
 

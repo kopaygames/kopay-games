@@ -486,9 +486,21 @@ begin
   end if;
 
   if p_entry_key = 'secret-word' then
-    if char_length(coalesce(p_payload ->> 'answer','')) not between 1 and 80 then
-      raise exception 'Invalid drawing prompt';
-    end if;
+    select jsonb_build_object(
+      'answer', answer,
+      'accepted_answers', to_jsonb(accepted_answers),
+      'hint', hint,
+      'word_id', id
+    ) into v_secret
+    from public.draw_word_bank
+    where id = p_payload ->> 'word_id';
+    if v_secret is null then raise exception 'Unknown drawing prompt'; end if;
+    p_payload := v_secret;
+  end if;
+
+  if p_entry_key in ('answer','story','guess')
+     and not public.game_text_is_clean(coalesce(p_payload ->> 'text','')) then
+    raise exception 'Нецензурная лексика запрещена. Попробуй другую формулировку.';
   end if;
 
   if p_entry_key = 'guess' then
@@ -604,6 +616,18 @@ begin
     );
   end if;
 
+  if p_entry_key = 'private-role' then
+    select payload into v_secret
+    from public.game_secrets
+    where match_game_id=p_match_game_id and round_no=p_round_no and secret_key='bluff-fact';
+    if v_secret is null then raise exception 'Private bluff fact is not prepared'; end if;
+    if random() < 0.5 then
+      p_payload := jsonb_build_object('role','truth','truth',v_secret ->> 'truth','explanation',v_secret ->> 'explanation');
+    else
+      p_payload := jsonb_build_object('role','bluff');
+    end if;
+  end if;
+
   if p_entry_key = 'quiz-answer' then
     select payload into v_secret
     from public.game_secrets
@@ -713,7 +737,7 @@ begin
     raise exception 'Only the HOST can set private game data';
   end if;
 
-  if p_secret_key <> 'quiz-answer'
+  if p_secret_key not in ('quiz-answer','bluff-fact')
      or p_round_no not between 1 and 100
      or jsonb_typeof(p_payload) <> 'object' then
     raise exception 'Invalid private game data';
@@ -838,6 +862,26 @@ begin
   update public.match_games
   set public_state = jsonb_set(public_state, '{round_revealed}', 'true'::jsonb, true)
   where id = p_match_game_id;
+
+  -- Publish factual answers only after the round has been revealed.
+  update public.match_games mg
+  set public_state = mg.public_state || jsonb_build_object(
+    'correct_option', (gs.payload ->> 'correct_option')::integer,
+    'revealed_explanation', gs.payload ->> 'explanation'
+  )
+  from public.game_secrets gs
+  where mg.id = p_match_game_id
+    and gs.match_game_id = p_match_game_id
+    and gs.round_no = p_round_no
+    and gs.secret_key = 'quiz-answer';
+
+  update public.match_games mg
+  set public_state = mg.public_state || jsonb_build_object('revealed_fact', gs.payload)
+  from public.game_secrets gs
+  where mg.id = p_match_game_id
+    and gs.match_game_id = p_match_game_id
+    and gs.round_no = p_round_no
+    and gs.secret_key = 'bluff-fact';
 
   return v_count;
 end;
@@ -1072,3 +1116,295 @@ begin
   end if;
 end;
 $$;
+
+
+-- ---------------------------------------------------------------------------
+-- Private content banks. These tables are not directly readable by clients.
+-- Only checked SECURITY DEFINER functions can expose the specific round data.
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.draw_word_bank (
+  id text primary key,
+  answer text not null,
+  accepted_answers text[] not null default '{}',
+  category text not null,
+  difficulty text not null check (difficulty in ('easy','medium','hard')),
+  hint text not null
+);
+
+create table if not exists public.bluff_fact_bank (
+  id text primary key,
+  category text not null,
+  difficulty text not null check (difficulty in ('easy','medium','hard')),
+  question text not null,
+  truth text not null,
+  explanation text not null
+);
+
+create table if not exists public.quiz_answer_bank (
+  question_id text primary key,
+  correct_option integer not null check (correct_option between 0 and 3),
+  explanation text not null
+);
+
+alter table public.draw_word_bank enable row level security;
+alter table public.bluff_fact_bank enable row level security;
+alter table public.quiz_answer_bank enable row level security;
+revoke all on public.draw_word_bank, public.bluff_fact_bank, public.quiz_answer_bank from anon, authenticated;
+
+insert into public.draw_word_bank(id,answer,accepted_answers,category,difficulty,hint) values
+('DW-001','Кот',array['кот','кошка','котик'],'animals','easy','Домашнее животное'),
+('DW-002','Арбуз',array['арбуз'],'food','easy','Летняя ягода'),
+('DW-003','Самолёт',array['самолет','самолёт','аэроплан'],'transport','easy','Летает по небу'),
+('DW-004','Жираф',array['жираф'],'animals','easy','Животное с длинной шеей'),
+('DW-005','Пицца',array['пицца'],'food','easy','Круглое блюдо из теста'),
+('DW-006','Зубная фея',array['зубная фея','фея зубов'],'fantasy','medium','Сказочный персонаж'),
+('DW-007','Космический корабль',array['космический корабль','ракета','звездолет','звездолёт'],'transport','medium','Летит за пределы Земли'),
+('DW-008','Пожарный вертолёт',array['пожарный вертолет','пожарный вертолёт','вертолет пожарный'],'transport','medium','Помогает тушить огонь сверху'),
+('DW-009','Парикмахер',array['парикмахер','стилист'],'professions','medium','Работает с причёсками'),
+('DW-010','Маяк',array['маяк'],'places','medium','Помогает кораблям у берега'),
+('DW-011','Машина времени',array['машина времени'],'fantasy','hard','Позволяет попасть в прошлое или будущее'),
+('DW-012','Невидимый человек',array['невидимый человек','человек невидимка','человек-невидимка'],'fantasy','hard','Его нельзя увидеть'),
+('DW-013','Путешествие во времени',array['путешествие во времени','путешественник во времени'],'fantasy','hard','Перемещение между эпохами'),
+('DW-014','Стиральная машина',array['стиральная машина','стиралка'],'objects','medium','Помогает ухаживать за одеждой'),
+('DW-015','Карусель',array['карусель'],'objects','easy','Крутится в парке развлечений'),
+('DW-016','Дирижёр',array['дирижер','дирижёр'],'professions','medium','Управляет оркестром'),
+('DW-017','Подводная лодка',array['подводная лодка','субмарина'],'transport','medium','Плавает под водой'),
+('DW-018','Тень',array['тень'],'concepts','hard','Появляется при свете и преграде'),
+('DW-019','Пингвин',array['пингвин'],'animals','easy','Нелетающая птица'),
+('DW-020','Фотограф',array['фотограф'],'professions','easy','Запечатлевает моменты'),
+('DW-021','Воздушный шар',array['воздушный шар','шарик'],'objects','easy','Может подниматься в воздух'),
+('DW-022','Гравитация',array['гравитация','сила тяжести'],'concepts','hard','Притягивает предметы к планете'),
+('DW-023','Робот-пылесос',array['робот пылесос','робот-пылесос','пылесос робот'],'objects','medium','Убирает пол самостоятельно'),
+('DW-024','Цунами',array['цунами','гигантская волна'],'concepts','hard','Огромная волна у побережья'),
+('DW-025','Слон',array['слон'],'animals','easy','Большое животное с хоботом'),
+('DW-026','Мороженое',array['мороженое','эскимо'],'food','easy','Холодный десерт'),
+('DW-027','Лифт',array['лифт'],'objects','medium','Перевозит людей между этажами'),
+('DW-028','Полярное сияние',array['полярное сияние','северное сияние'],'concepts','hard','Цветное свечение в небе'),
+('DW-029','Свадебный торт',array['свадебный торт','торт на свадьбу'],'food','medium','Главный десерт торжества'),
+('DW-030','Детектив',array['детектив','сыщик'],'professions','medium','Раскрывает загадочные дела')
+on conflict (id) do update set
+ answer=excluded.answer, accepted_answers=excluded.accepted_answers,
+ category=excluded.category, difficulty=excluded.difficulty, hint=excluded.hint;
+
+insert into public.bluff_fact_bank(id,category,difficulty,question,truth,explanation) values
+('BF-001','nature','easy','Почему у осьминога три сердца?','Два сердца перекачивают кровь к жабрам, а третье — к остальным органам.','Кровообращение осьминога устроено необычно: два жаберных сердца и одно системное.'),
+('BF-002','space','medium','Почему на Венере день длиннее года?','Венера очень медленно вращается вокруг своей оси: один оборот занимает больше времени, чем оборот вокруг Солнца.','Солнечный год Венеры короче её звёздных суток.'),
+('BF-003','animals','medium','Почему помёт вомбата имеет форму кубиков?','Форма возникает из-за неодинаковой эластичности разных участков кишечника.','Кишечник формирует плотные кубические фрагменты, которые не скатываются с камней и брёвен.'),
+('BF-004','animals','easy','Откуда фламинго получают розовый цвет?','Из пигментов каротиноидов, которые содержатся в их пище.','Красящие вещества из рачков и водорослей накапливаются в перьях.'),
+('BF-005','animals','medium','Почему вороны узнают людей, которые однажды их потревожили?','Они способны запоминать человеческие лица и связывать их с опасностью.','Эксперименты показали, что вороны могут распознавать и помнить лица.'),
+('BF-006','plants','easy','Почему банан с точки зрения ботаники считается ягодой?','Потому что он развивается из одной завязи цветка и имеет мякоть с семенами.','В ботанике ягода определяется строением плода, а не бытовым размером.'),
+('BF-007','animals','medium','Почему выдры иногда держатся за лапы во сне?','Так они могут не уплыть друг от друга во время отдыха на воде.','Некоторые морские выдры держатся лапами или заворачиваются в водоросли.'),
+('BF-008','space','hard','Почему следы астронавтов на Луне могут сохраняться очень долго?','На Луне почти нет ветра и жидкой воды, которые могли бы быстро размыть следы.','Без земной погоды следы могут оставаться нетронутыми очень долго, хотя микрометеориты постепенно меняют поверхность.'),
+('BF-009','nature','medium','Почему молния иногда кажется зигзагообразной?','Электрический разряд проходит по разветвлённым каналам с наименьшим сопротивлением воздуха.','Путь разряда ветвится и состоит из множества коротких участков.'),
+('BF-010','animals','hard','Как акулы находят электрические сигналы других животных?','У них есть специальные чувствительные органы — ампулы Лоренцини.','Эти органы воспринимают слабые электрические поля в воде.'),
+('BF-011','space','medium','Почему на Марсе закаты могут быть голубоватыми около Солнца?','Пыль в атмосфере Марса рассеивает свет иначе, чем земная атмосфера.','Мелкая марсианская пыль создаёт необычное рассеяние света.'),
+('BF-012','human-body','easy','Почему пальцы сморщиваются после долгого пребывания в воде?','Это активная реакция нервной системы, которая меняет тонус сосудов кожи.','Сморщивание связано с работой вегетативной нервной системы и может улучшать хватание мокрых предметов.')
+on conflict (id) do update set
+ category=excluded.category, difficulty=excluded.difficulty, question=excluded.question,
+ truth=excluded.truth, explanation=excluded.explanation;
+
+insert into public.quiz_answer_bank(question_id,correct_option,explanation) values
+('QZ-001',1,'Плотная атмосфера Венеры удерживает тепло благодаря сильному парниковому эффекту.'),
+('QZ-002',1,'У осьминога два сердца обслуживают жабры, а третье снабжает остальные органы.'),
+('QZ-003',2,'Au происходит от латинского названия золота — aurum.'),
+('QZ-004',3,'Тихий океан занимает крупнейшую площадь среди океанов Земли.'),
+('QZ-005',0,'При фотосинтезе растения преобразуют энергию света в химическую энергию.'),
+('QZ-006',1,'Полуостров Италия имеет характерные очертания сапога.'),
+('QZ-007',2,'Клавиши фортепиано приводят в движение молоточки, ударяющие по струнам.'),
+('QZ-008',1,'Ось вращения Урана сильно наклонена относительно плоскости его орбиты.'),
+('QZ-009',2,'На доске 8 рядов и 8 столбцов: всего 64 клетки.'),
+('QZ-010',2,'Константинополь был столицей Восточной Римской, позднее Византийской империи.'),
+('QZ-011',1,'Ртуть остаётся жидкой при обычной комнатной температуре.'),
+('QZ-012',1,'Роман Михаила Булгакова создавался в 1928–1940 годах.'),
+('QZ-013',0,'Микология изучает грибы.'),
+('QZ-014',1,'Прямой угол равен 90 градусам.'),
+('QZ-015',1,'Озеро Байкал — самое глубокое пресноводное озеро.'),
+('QZ-016',2,'Бедренная кость — самая длинная и одна из самых прочных костей человека.'),
+('QZ-017',1,'Солнечная система находится в галактике Млечный Путь.'),
+('QZ-018',1,'«Звёздная ночь» написана Винсентом ван Гогом в 1889 году.'),
+('QZ-019',2,'Электрическое сопротивление измеряется в омах.'),
+('QZ-020',2,'Около 78% сухого воздуха составляет азот.')
+on conflict (question_id) do update set
+ correct_option=excluded.correct_option, explanation=excluded.explanation;
+
+create or replace function public.game_text_is_clean(p_text text)
+returns boolean
+language sql
+immutable
+set search_path = public, pg_temp
+as $$
+  select lower(regexp_replace(coalesce(p_text,''), '[^а-яёa-z0-9]', '', 'g'))
+    !~ '(бля|сука|хуй|пизд|еба|ебл|нах|уеб|долбо|мудил)'
+$$;
+
+revoke all on function public.game_text_is_clean(text) from public, anon;
+grant execute on function public.game_text_is_clean(text) to authenticated;
+
+create or replace function public.host_prepare_draw_word_options(
+  p_match_game_id uuid,
+  p_round_no integer,
+  p_difficulty text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room_id uuid;
+  v_ids text[];
+begin
+  select m.room_id into v_room_id
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='draw-guess'
+    and mg.phase_key='word-selection';
+  if not found or not public.is_room_host(v_room_id) then
+    raise exception 'Only HOST can prepare drawing prompts';
+  end if;
+  select array_agg(id) into v_ids
+  from (
+    select id from public.draw_word_bank
+    where difficulty=p_difficulty
+    order by random() limit 3
+  ) selected;
+  if coalesce(array_length(v_ids,1),0) < 3 then
+    raise exception 'Not enough drawing prompts for this difficulty';
+  end if;
+  update public.match_games
+  set public_state=jsonb_set(public_state,'{word_option_ids}',to_jsonb(v_ids),true)
+  where id=p_match_game_id;
+  return jsonb_build_object('word_option_ids',to_jsonb(v_ids));
+end;
+$$;
+
+create or replace function public.get_artist_draw_word_options(p_match_game_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_artist uuid;
+  v_room uuid;
+  v_ids text[];
+  v_result jsonb;
+begin
+  select m.room_id,(mg.public_state ->> 'artist_player_id')::uuid,
+         array(select jsonb_array_elements_text(mg.public_state -> 'word_option_ids'))
+  into v_room,v_artist,v_ids
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='draw-guess' and mg.phase_key='word-selection';
+  if not found then raise exception 'Drawing word selection is unavailable'; end if;
+  if not exists(select 1 from public.players p where p.room_id=v_room and p.id=v_artist and p.user_id=auth.uid()) then
+    raise exception 'Only the current artist can view word options';
+  end if;
+  select jsonb_agg(jsonb_build_object('id',id,'answer',answer,'difficulty',difficulty))
+  into v_result
+  from public.draw_word_bank where id=any(v_ids);
+  return coalesce(v_result,'[]'::jsonb);
+end;
+$$;
+
+create or replace function public.host_prepare_bluff_fact(
+  p_match_game_id uuid,
+  p_round_no integer,
+  p_fact_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room uuid;
+  v_secret jsonb;
+begin
+  select m.room_id into v_room from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='bluff-master';
+  if not found or not public.is_room_host(v_room) then raise exception 'Only HOST can prepare the fact'; end if;
+  select jsonb_build_object('truth',truth,'explanation',explanation)
+  into v_secret from public.bluff_fact_bank where id=p_fact_id;
+  if v_secret is null then raise exception 'Unknown bluff fact'; end if;
+  insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
+  values(p_match_game_id,p_round_no,'bluff-fact',v_secret)
+  on conflict(match_game_id,round_no,secret_key) do update set payload=excluded.payload;
+end;
+$$;
+
+create or replace function public.host_prepare_quiz_secret(
+  p_match_game_id uuid,
+  p_round_no integer,
+  p_question_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room uuid;
+  v_secret jsonb;
+begin
+  select m.room_id into v_room from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='quiz-chaos';
+  if not found or not public.is_room_host(v_room) then raise exception 'Only HOST can prepare the quiz answer'; end if;
+  select jsonb_build_object('correct_option',correct_option,'explanation',explanation)
+  into v_secret from public.quiz_answer_bank where question_id=p_question_id;
+  if v_secret is null then raise exception 'Unknown quiz question'; end if;
+  insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
+  values(p_match_game_id,p_round_no,'quiz-answer',v_secret)
+  on conflict(match_game_id,round_no,secret_key) do update set payload=excluded.payload;
+end;
+$$;
+
+create or replace function public.host_show_draw_hint(p_match_game_id uuid, p_round_no integer)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room uuid;
+  v_settings jsonb;
+  v_started timestamptz;
+  v_duration integer;
+  v_paused timestamptz;
+  v_artist uuid;
+  v_hint text;
+begin
+  select m.room_id,r.settings,mg.phase_started_at,mg.phase_duration_seconds,mg.phase_paused_at,
+         (mg.public_state ->> 'artist_player_id')::uuid
+  into v_room,v_settings,v_started,v_duration,v_paused,v_artist
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  join public.rooms r on r.id=m.room_id
+  where mg.id=p_match_game_id and mg.game_key='draw-guess' and mg.phase_key='drawing-guessing'
+    and mg.status='active';
+  if not found or not public.is_room_host(v_room) then raise exception 'Only HOST can reveal a hint'; end if;
+  if coalesce((v_settings -> 'game_options' ->> 'draw_hints')::boolean,false)=false then
+    raise exception 'Hints are disabled for this match';
+  end if;
+  if v_paused is not null then return jsonb_build_object('shown',false,'paused',true); end if;
+  if v_started is null or v_duration is null or clock_timestamp() < v_started + make_interval(secs => v_duration / 2.0) then
+    return jsonb_build_object('shown',false,'too_early',true);
+  end if;
+  select payload ->> 'hint' into v_hint from public.game_entries
+  where match_game_id=p_match_game_id and round_no=p_round_no and player_id=v_artist and entry_key='secret-word';
+  if v_hint is null then raise exception 'Drawing hint is unavailable'; end if;
+  update public.match_games
+  set public_state=public_state || jsonb_build_object('hint_shown',true,'hint_text',v_hint)
+  where id=p_match_game_id;
+  return jsonb_build_object('shown',true,'hint',v_hint);
+end;
+$$;
+
+revoke all on function public.host_prepare_draw_word_options(uuid,integer,text) from public,anon;
+revoke all on function public.get_artist_draw_word_options(uuid) from public,anon;
+revoke all on function public.host_prepare_bluff_fact(uuid,integer,text) from public,anon;
+revoke all on function public.host_prepare_quiz_secret(uuid,integer,text) from public,anon;
+revoke all on function public.host_show_draw_hint(uuid,integer) from public,anon;
+grant execute on function public.host_prepare_draw_word_options(uuid,integer,text) to authenticated;
+grant execute on function public.get_artist_draw_word_options(uuid) to authenticated;
+grant execute on function public.host_prepare_bluff_fact(uuid,integer,text) to authenticated;
+grant execute on function public.host_prepare_quiz_secret(uuid,integer,text) to authenticated;
+grant execute on function public.host_show_draw_hint(uuid,integer) to authenticated;

@@ -999,10 +999,17 @@ begin
     where id = p_match_game_id;
   end if;
 
+  if p_entry_key = 'guess' then
+    return jsonb_build_object(
+      'entry_id', v_entry_id,
+      'received_at', v_now,
+      'is_correct', v_correct
+    );
+  end if;
+
   return jsonb_build_object(
     'entry_id', v_entry_id,
-    'received_at', v_now,
-    'is_correct', case when p_entry_key = 'guess' then v_correct else null end
+    'received_at', v_now
   );
 end;
 $submit_game_entry$;

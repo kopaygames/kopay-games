@@ -227,21 +227,23 @@ export async function hostPrepareDrawWordOptions(matchGameId, roundNo, difficult
   return data
 }
 
-export async function hostAutoSelectArtistWord(matchGameId, roundNo) {
+export async function hostAutoSelectArtistWord(matchGameId, roundNo, allowEarly = false) {
   ensureSupabase()
   const { data, error } = await supabase.rpc('host_auto_select_artist_word', {
     p_match_game_id: matchGameId,
-    p_round_no: roundNo
+    p_round_no: roundNo,
+    p_allow_early: allowEarly
   })
   if (error) throw error
   return data
 }
 
-export async function hostAutoSelectHeroChoice(matchGameId, roundNo) {
+export async function hostAutoSelectHeroChoice(matchGameId, roundNo, allowEarly = false) {
   ensureSupabase()
   const { data, error } = await supabase.rpc('host_auto_select_hero_choice', {
     p_match_game_id: matchGameId,
-    p_round_no: roundNo
+    p_round_no: roundNo,
+    p_allow_early: allowEarly
   })
   if (error) throw error
   return data

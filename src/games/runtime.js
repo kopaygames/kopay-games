@@ -739,16 +739,14 @@ function calculateRound(snapshot, revealedEntries) {
     const ballots = revealedEntries.filter((entry) => entry.round_no === round && entry.entry_key === 'ballot')
     let persuaded = 0
     ballots.forEach((entry) => {
-      if (entry.payload.choice === role) {
-        result[entry.player_id] += 2
-        persuaded += 1
-      }
+      if (entry.payload.choice === role) result[entry.player_id] += 2
+      if (entry.payload.choice === 'truth') persuaded += 1
     })
     if (state.storyteller_player_id) result[state.storyteller_player_id] = persuaded
     title = role === 'truth' ? 'Это была ПРАВДА' : 'Это был БЛЕФ'
     const revealedFact = state.revealed_fact || {}
     description = (story && story.payload.text ? '«' + story.payload.text + '» ' : '') +
-      'Рассказчику поверили ' + persuaded + ' игроков. ' + (revealedFact.truth || '') + ' ' + (revealedFact.explanation || '')
+      'Рассказчик убедил ' + persuaded + ' игроков, что говорит правду. ' + (revealedFact.truth || '') + ' ' + (revealedFact.explanation || '')
   } else if (game.game_key === 'quiz-chaos') {
     const answers = revealedEntries.filter((entry) => entry.round_no === round && entry.entry_key === 'quiz-answer')
     const award = state.is_bonus ? 200 : 100

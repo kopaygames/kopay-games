@@ -1620,3 +1620,81 @@ BEGIN
   END IF;
 END;
 $manual_skip_smoke$;
+
+
+-- Room timer settings must validate, persist, and reach the selected mini-games.
+DO $settings_flow$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_p1_user uuid := gen_random_uuid();
+  v_p2_user uuid := gen_random_uuid();
+  v_room uuid;
+  v_match uuid;
+  v_p1 uuid;
+  v_p2 uuid;
+  v_durations jsonb := jsonb_build_object(
+    'funny-answers',jsonb_build_object('answer_seconds',60,'vote_seconds',20),
+    'draw-guess',jsonb_build_object('draw_seconds',90),
+    'bluff-master',jsonb_build_object('answer_seconds',60,'vote_seconds',20),
+    'quiz-chaos',jsonb_build_object('question_seconds',30,'question_count',15),
+    'what-would-you-do',jsonb_build_object('choice_seconds',30,'prediction_seconds',30),
+    'reaction-battle',jsonb_build_object('rounds',7)
+  );
+  v_game_settings jsonb;
+  v_room_settings jsonb;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_p1_user),(v_p2_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  INSERT INTO public.rooms(code,host_user_id,status,max_players,settings)
+  VALUES('940001',v_host,'lobby',2,public.default_game_settings())
+  RETURNING id INTO v_room;
+
+  PERFORM public.update_room_settings(
+    v_room,jsonb_build_object('game_durations',v_durations)
+  );
+  PERFORM public.host_set_room_game_options(
+    v_room,'all',jsonb_build_object('draw_hints',true)
+  );
+
+  SELECT settings INTO v_room_settings
+  FROM public.rooms WHERE id=v_room;
+  IF v_room_settings -> 'game_durations' -> 'draw-guess' ->> 'draw_seconds' <> '90'
+     OR v_room_settings ->> 'content_mode' <> 'all'
+     OR coalesce((v_room_settings -> 'game_options' ->> 'draw_hints')::boolean,false) <> true THEN
+    RAISE EXCEPTION 'Room settings were not saved or independent options were lost';
+  END IF;
+
+  INSERT INTO public.players(room_id,user_id,nickname,is_ready,is_connected)
+  VALUES(v_room,v_p1_user,'Timer Player One',true,true) RETURNING id INTO v_p1;
+  INSERT INTO public.players(room_id,user_id,nickname,is_ready,is_connected)
+  VALUES(v_room,v_p2_user,'Timer Player Two',true,true) RETURNING id INTO v_p2;
+
+  v_match := public.start_match_voting(v_room);
+
+  INSERT INTO public.match_game_votes(match_id,player_id,game_key)
+  SELECT v_match,pid,gkey
+  FROM (VALUES (v_p1),(v_p2)) AS players(pid)
+  CROSS JOIN (VALUES
+    ('funny-answers'),('draw-guess'),('bluff-master'),
+    ('quiz-chaos'),('what-would-you-do')
+  ) AS games(gkey);
+
+  PERFORM public.finalize_game_selection(v_match);
+
+  SELECT settings INTO v_game_settings
+  FROM public.match_games
+  WHERE match_id=v_match AND game_key='draw-guess';
+  IF v_game_settings ->> 'draw_seconds' <> '90' THEN
+    RAISE EXCEPTION 'Saved draw timer did not reach the match game settings: %',v_game_settings;
+  END IF;
+
+  SELECT settings INTO v_game_settings
+  FROM public.match_games
+  WHERE match_id=v_match AND game_key='quiz-chaos';
+  IF v_game_settings ->> 'question_seconds' <> '30'
+     OR v_game_settings ->> 'question_count' <> '15' THEN
+    RAISE EXCEPTION 'Saved quiz settings did not reach the match game settings: %',v_game_settings;
+  END IF;
+END;
+$settings_flow$;

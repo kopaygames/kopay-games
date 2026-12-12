@@ -1229,7 +1229,22 @@ BEGIN
   IF v_state ? 'correct_option' OR v_state ? 'revealed_explanation' THEN
     RAISE EXCEPTION 'Quiz answer key was published before reveal';
   END IF;
+
+  -- Question five is the 2x chaos round. Verify its answer is also hidden,
+  -- then reveal both rounds and assert the combined 100 + 200 score.
+  PERFORM public.host_set_game_phase(
+    v_game,'question',15,
+    '{"round_no":5,"question_id":"QZ-001","options":["A","B","C","D"],"is_bonus":true}'::jsonb
+  );
+  PERFORM public.host_prepare_quiz_secret(v_game,5,'QZ-001');
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  PERFORM public.submit_game_entry(v_game,5,'quiz-answer',jsonb_build_object('choice','1'));
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  PERFORM public.submit_game_entry(v_game,5,'quiz-answer',jsonb_build_object('choice','0'));
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
   PERFORM public.host_reveal_game_round(v_game,1);
+  PERFORM public.host_reveal_game_round(v_game,5);
   SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
   IF (v_state ->> 'correct_option')::integer <> 1 OR v_state ->> 'revealed_explanation' IS NULL THEN
     RAISE EXCEPTION 'Quiz answer and explanation were not published after reveal';
@@ -1237,10 +1252,10 @@ BEGIN
   PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
   SELECT points INTO v_points FROM public.player_game_results
   WHERE match_game_id=v_game AND player_id=v_p1;
-  IF v_points <> 100 THEN RAISE EXCEPTION 'Correct normal quiz answer did not award 100 points'; END IF;
+  IF v_points <> 300 THEN RAISE EXCEPTION 'Normal and 2x quiz rounds did not award 100 + 200 points'; END IF;
   SELECT points INTO v_points FROM public.player_game_results
   WHERE match_game_id=v_game AND player_id=v_p2;
-  IF v_points <> 0 THEN RAISE EXCEPTION 'Incorrect quiz answer unexpectedly awarded points'; END IF;
+  IF v_points <> 0 THEN RAISE EXCEPTION 'Incorrect quiz answers unexpectedly awarded points'; END IF;
 
   -- WHAT WOULD YOU DO: hero chooses privately, another player predicts, then
   -- server awards the hero and the correct predictor their separate points.

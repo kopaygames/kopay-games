@@ -1385,7 +1385,7 @@ begin
           where ballot_entry.match_game_id=p_match_game_id
             and ballot_entry.round_no=v_round
             and ballot_entry.entry_key='ballot'
-            and ballot_entry.payload ->> 'choice' = v_role;
+            and ballot_entry.payload ->> 'choice' = 'truth';
           v_points := v_points + coalesce(v_count,0);
         else
           select count(*)*2 into v_count

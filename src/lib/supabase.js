@@ -1,7 +1,12 @@
 import { createClient } from '@supabase/supabase-js'
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+// Publishable keys are designed for browser apps. Database access is protected by RLS.
+const DEFAULT_SUPABASE_URL = 'https://jkuyaufvmwlxsdjnbubd.supabase.co'
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_AecYcE5XxVIUU_YZzihDZA_unuJl0JP'
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL
+const supabasePublishableKey =
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY
 
 export const isSupabaseConfigured = Boolean(
   supabaseUrl && supabasePublishableKey
@@ -17,11 +22,10 @@ export const supabase = isSupabaseConfigured
     })
   : null
 
-// Each browser gets a Supabase-managed anonymous account.
-// No email or password is required for players.
+// Each browser gets its own Supabase-managed anonymous account.
 export async function signInAsGuest() {
   if (!supabase) {
-    throw new Error('Supabase is not configured. Check your .env.local file.')
+    throw new Error('Supabase ещё не настроен. Проверь URL и Publishable key.')
   }
 
   const { data, error } = await supabase.auth.getSession()

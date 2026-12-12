@@ -65,3 +65,10 @@ Publishable key предназначен для браузерного прил�
 - Victory Gold: `#FBBF24`
 
 Шрифт: Manrope.
+
+
+## Публикация
+
+Для GitHub Pages открой **Settings → Pages** и установи **Source: GitHub Actions**. Каждый push в `main` запускает сборку и автоматический деплой сайта.
+
+Проверяй результат во вкладке **Actions** репозитория.

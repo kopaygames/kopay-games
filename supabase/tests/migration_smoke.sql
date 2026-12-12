@@ -1158,6 +1158,11 @@ BEGIN
     v_state || jsonb_build_object('stage','vote'));
   PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
   PERFORM public.submit_game_entry(v_game,1,'ballot',jsonb_build_object('choice',v_role));
+  SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
+  IF (v_state ->> 'ballot_count')::integer <> 1
+     OR v_state ? 'revealed_fact' THEN
+    RAISE EXCEPTION 'HOST ballot progress or unrevealed fact privacy is incorrect';
+  END IF;
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
   PERFORM public.host_reveal_game_round(v_game,1);
   SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;

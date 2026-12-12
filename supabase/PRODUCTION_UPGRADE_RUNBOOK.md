@@ -43,8 +43,8 @@ The migration smoke test checks that this settings contract remains consistent.
 ## Data-preservation cautions
 
 - Do not drop or rename the existing `game_submissions` or `game_votes` tables as part of this upgrade. They are legacy production objects and are not interchangeable with `game_entries` / `game_secrets`.
-- Migration 004 removes any `players` row whose `user_id` equals its room's `host_user_id`. The current preflight found zero such rows, but re-run that check immediately before applying writes.
-- Migration 003 removes only rows marked `is_host = true`; migration 004 has a broader deletion predicate. Preserve this distinction when reviewing the exact live data.
+- Migrations 003 and 004 now remove only `players` rows explicitly marked `is_host = true` and owned by that room's HOST. Migration 004 no longer deletes a regular guest row merely because that guest also owns the room.
+- The current preflight found zero rows matching the HOST identity check. Re-run the check immediately before applying writes anyway.
 - Do not expose `game_secrets` or private prompt banks to browser clients. Verify RLS and grants after migration.
 - Never put a Supabase service-role/secret key or database password in the browser, repository, chat, or SQL pasted for review.
 

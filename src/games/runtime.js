@@ -289,7 +289,19 @@ function renderReactionHost(snapshot) {
     (rows ? '<div class="reaction-results-preview">' + rows + '</div>' : '<p>Результаты появятся после испытания.</p>') + '</div>'
 }
 
-export function renderGameHost(snapshot) {
+export function renderServerFinalScoreRows(snapshot) {
+  const results = (snapshot.gameResults || []).filter((item) => item.match_game_id === snapshot.currentGame.id)
+  const scores = new Map(results.map((item) => [item.player_id, Number(item.points || 0)]))
+  return (snapshot.players || [])
+    .map((player) => ({ player, score: Number(scores.get(player.id) || 0) }))
+    .sort((a,b) => b.score - a.score)
+    .map((item,index) =>
+      '<div class="game-score-row"><span class="game-score-rank">' + String(index+1).padStart(2,'0') +
+      '</span><strong>' + h(item.player.nickname) + '</strong><b>' + item.score + '</b></div>'
+    ).join('')
+}
+
+function renderGameHost(snapshot) {
   const game = snapshot.currentGame
   if (!game) return '<section class="game-shell"><div class="game-prompt-card"><h2>Игровой экран ожидает следующую игру.</h2></div></section>'
   const def = getGameDefinition(game.game_key)
@@ -314,10 +326,11 @@ export function renderGameHost(snapshot) {
     }[game.game_key]
     body = renderer ? renderer(snapshot) : '<div class="game-prompt-card"><h2>Игровой этап</h2></div>'
     const paused = Boolean(game.phase_paused_at)
+    const hasTimedPhase = Boolean(game.phase_paused_at || (game.phase_started_at && game.phase_duration_seconds))
     body += '<div class="game-host-controls"><button class="game-action-primary" data-game-action="' + h(action.action) + '" ' +
       (action.disabled ? 'disabled' : '') + '>' + h(action.label) + '</button>' +
-      '<button class="game-action-secondary" data-game-action="' + (paused ? 'resume' : 'pause') + '">' +
-      (paused ? 'Продолжить' : 'Пауза') + '</button>' +
+      (hasTimedPhase ? '<button class="game-action-secondary" data-game-action="' + (paused ? 'resume' : 'pause') + '">' +
+      (paused ? 'Продолжить' : 'Пауза') + '</button>' : '') +
       '<button class="game-action-quiet" data-game-action="skip-stage">Пропустить этап</button></div>'
   }
 
@@ -721,16 +734,16 @@ function calculateRound(snapshot, revealedEntries) {
     const story = revealedEntries.find((entry) => entry.round_no === round && entry.entry_key === 'story')
     const role = roleEntry && roleEntry.payload.role || 'bluff'
     const ballots = revealedEntries.filter((entry) => entry.round_no === round && entry.entry_key === 'ballot')
-    let fooled = 0
+    let persuaded = 0
     ballots.forEach((entry) => {
       if (entry.payload.choice === role) result[entry.player_id] += 2
-      else fooled += 1
+      if (entry.payload.choice === 'truth') persuaded += 1
     })
-    if (state.storyteller_player_id) result[state.storyteller_player_id] = fooled
+    if (state.storyteller_player_id) result[state.storyteller_player_id] = persuaded
     title = role === 'truth' ? 'Это была ПРАВДА' : 'Это был БЛЕФ'
     const revealedFact = state.revealed_fact || {}
     description = (story && story.payload.text ? '«' + story.payload.text + '» ' : '') +
-      'Рассказчик обманул ' + fooled + ' игроков. ' + (revealedFact.truth || '') + ' ' + (revealedFact.explanation || '')
+      'Рассказчик убедил ' + persuaded + ' игроков, что говорит правду. ' + (revealedFact.truth || '') + ' ' + (revealedFact.explanation || '')
   } else if (game.game_key === 'quiz-chaos') {
     const answers = revealedEntries.filter((entry) => entry.round_no === round && entry.entry_key === 'quiz-answer')
     const award = state.is_bonus ? 200 : 100

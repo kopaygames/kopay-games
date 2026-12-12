@@ -41,8 +41,7 @@ const DEFAULT_SETTINGS = {
 const timingFields = [
   { game: 'funny-answers', label: 'Время на ответ', key: 'answer_seconds', options: [30, 45, 60, 90], unit: 'сек' },
   { game: 'funny-answers', label: 'Голосование', key: 'vote_seconds', options: [15, 20, 30], unit: 'сек' },
-  { game: 'draw-guess', label: 'Рисование', key: 'draw_seconds', options: [30, 45, 60, 90], unit: 'сек' },
-  { game: 'draw-guess', label: 'Угадывание', key: 'guess_seconds', options: [15, 30, 45, 60], unit: 'сек' },
+  { game: 'draw-guess', label: 'Рисование и угадывание', key: 'draw_seconds', options: [30, 45, 60, 90], unit: 'сек' },
   { game: 'bluff-master', label: 'Ответы игроков', key: 'answer_seconds', options: [30, 45, 60, 90], unit: 'сек' },
   { game: 'bluff-master', label: 'Голосование', key: 'vote_seconds', options: [15, 20, 30], unit: 'сек' },
   { game: 'quiz-chaos', label: 'На вопрос', key: 'question_seconds', options: [10, 15, 20, 30], unit: 'сек' },

@@ -673,16 +673,9 @@ BEGIN
 
   SELECT count(*)::integer INTO v_player_cards
   FROM jsonb_array_elements(v_cards) AS card
-  WHERE card ->> 'kind'='player';
-  IF v_player_cards <> 2 THEN
-    RAISE EXCEPTION 'Anonymous card deck does not contain both player answers';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1 FROM jsonb_array_elements(v_cards) AS card
-    WHERE card ? 'player_id' OR card ? 'author_id'
-  ) THEN
-    RAISE EXCEPTION 'Anonymous vote cards expose player identity';
+  WHERE card ? 'kind' OR card ? 'player_id' OR card ? 'author_id';
+  IF v_player_cards <> 0 THEN
+    RAISE EXCEPTION 'Anonymous vote cards expose answer origin or player identity';
   END IF;
 
   SELECT card_token INTO v_card_token
@@ -702,6 +695,14 @@ BEGIN
   v_revealed := public.host_reveal_game_round(v_game,1);
   IF v_revealed <> 3 THEN
     RAISE EXCEPTION 'Round reveal should publish both answers and the judge vote';
+  END IF;
+
+  SELECT count(*)::integer INTO v_player_cards
+  FROM public.match_games mg,
+       LATERAL jsonb_array_elements(mg.public_state -> 'vote_cards') card
+  WHERE mg.id=v_game AND card ->> 'kind'='player';
+  IF v_player_cards <> 2 THEN
+    RAISE EXCEPTION 'Round reveal did not identify both player answers';
   END IF;
 
   IF EXISTS (

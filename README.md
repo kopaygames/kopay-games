@@ -4,50 +4,47 @@
 
 ## Стек
 
-- JavaScript, HTML, CSS
-- Vite
+- JavaScript, HTML, CSS, Vite
 - Supabase (Postgres, Anonymous Auth, Realtime и серверные RPC)
 - GitHub Pages (публикация планируется)
+
+## Что уже работает
+
+- Главная страница и каталог шести игр.
+- Гостевая авторизация Supabase без email и пароля.
+- Создание комнаты с шестизначным кодом.
+- Вход в комнату по коду.
+- Лобби с отображением игроков и статусов готовности.
+- Realtime-обновление состава комнаты.
+- Голосование за игры (до пяти выборов на игрока).
+- Выбор пяти игр для матча через серверную функцию.
+
+## Настройка Supabase
+
+1. Убедись, что включён **Authentication → Sign In / Providers → Allow anonymous sign-ins**.
+2. Выполни миграцию \`supabase/migrations/202612120001_initial_schema.sql\` в Supabase SQL Editor.
+3. После неё выполни \`supabase/migrations/202612120002_room_lifecycle.sql\`.
 
 ## Локальный запуск
 
 Требуется Node.js 20+.
 
-1. Установи зависимости:
-   ```bash
-   npm install
-   ```
-2. Создай локальный файл окружения:
-   ```bash
-   cp .env.example .env.local
-   ```
-3. Заполни `.env.local` значениями из Supabase Dashboard:
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_PUBLISHABLE_KEY`
-4. В Supabase открой **Authentication → Sign In / Providers → Anonymous Sign-Ins** и включи анонимный вход.
-5. Запусти проект:
-   ```bash
-   npm run dev
-   ```
+\`\`\`bash
+npm install
+npm run dev
+\`\`\`
 
-## База данных
+Project URL и publishable key уже подключены в \`src/lib/supabase.js\`. При необходимости их можно переопределить через \`.env.local\`:
 
-Первая миграция находится в `supabase/migrations/202612120001_initial_schema.sql`.
+\`\`\`bash
+cp .env.example .env.local
+\`\`\`
 
-Чтобы применить её:
-1. Открой Supabase Dashboard → **SQL Editor**.
-2. Создай новый запрос.
-3. Скопируй содержимое файла миграции и выполни его кнопкой **Run**.
+Publishable key предназначен для браузерного приложения. Защита данных обеспечивается RLS. Никогда не помещай в клиентский код \`sb_secret_...\` или пароль базы данных.
 
-Миграция создаёт комнаты, игроков, матчи, выбор игр, игровые раунды, отправки, голоса и результаты. Также настраивает RLS, RPC-функции лобби и Realtime для основных таблиц.
+## Структура базы
 
-## Безопасность
-
-- Файл `.env.local` игнорируется Git и не должен загружаться в репозиторий.
-- Используй только publishable key на клиенте.
-- Никогда не помещай в браузерный код `sb_secret_...` или пароль базы данных.
-- Таблицы закрыты RLS. Клиентские изменения проходят через проверяемые RPC-функции.
-- Гостевые игроки используют Supabase Anonymous Auth.
+Миграции находятся в \`supabase/migrations/\`. База содержит комнаты, игроков, матчи, выбор игр, отправки, голоса и результаты. Клиентские изменения выполняются через проверяемые RPC-функции.
 
 ## Игры v0.1
 
@@ -60,11 +57,11 @@
 
 ## Бренд
 
-- Midnight: `#090912`
-- Deep Violet: `#17152A`
-- Electric Purple: `#8B5CF6`
-- Neon Cyan: `#22D3EE`
-- Cloud White: `#F5F3FF`
-- Victory Gold: `#FBBF24`
+- Midnight: \`#090912\`
+- Deep Violet: \`#17152A\`
+- Electric Purple: \`#8B5CF6\`
+- Neon Cyan: \`#22D3EE\`
+- Cloud White: \`#F5F3FF\`
+- Victory Gold: \`#FBBF24\`
 
 Шрифт: Manrope.

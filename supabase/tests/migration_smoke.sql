@@ -58,9 +58,9 @@ BEGIN
     RAISE EXCEPTION 'Authenticated clients can directly read private 18+ prompt banks';
   END IF;
 
-  IF (SELECT count(*) FROM public.adult_funny_prompts) <> 4
-     OR (SELECT count(*) FROM public.adult_what_scenarios) <> 1 THEN
-    RAISE EXCEPTION '18+ content bank seed counts are incorrect';
+  IF (SELECT count(*) FROM public.adult_funny_prompts) < 4
+     OR (SELECT count(*) FROM public.adult_what_scenarios) < 8 THEN
+    RAISE EXCEPTION '18+ content banks need at least four Funny Answers prompts and eight What Would You Do scenarios';
   END IF;
 
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.game_entries'::regclass) THEN

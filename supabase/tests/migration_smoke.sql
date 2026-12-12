@@ -423,3 +423,106 @@ BEGIN
   END IF;
 END;
 $$;
+
+
+-- Funny Answers server validation: empty and oversized entries are rejected,
+-- valid answers are trimmed and stored, and empty rounds are skipped safely.
+DO $$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_judge_user uuid := gen_random_uuid();
+  v_answer_user uuid := gen_random_uuid();
+  v_judge uuid;
+  v_room uuid;
+  v_match uuid;
+  v_game uuid;
+  v_result jsonb;
+  v_cards jsonb;
+  v_rejected boolean;
+  v_stored_text text;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_judge_user),(v_answer_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('950001',v_host,'in_match',2)
+  RETURNING id INTO v_room;
+
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_judge_user,'Judge') RETURNING id INTO v_judge;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_answer_user,'Answerer');
+
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['funny-answers'],1)
+  RETURNING id INTO v_match;
+
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(
+    v_match,'funny-answers',1,'active','answer-writing',
+    jsonb_build_object('round_no',1,'judge_player_id',v_judge)
+  )
+  RETURNING id INTO v_game;
+
+  PERFORM set_config('request.jwt.claim.sub',v_answer_user::text,false);
+
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(
+      v_game,1,'answer',jsonb_build_object('text',repeat('x',161))
+    );
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Funny Answers accepted an answer longer than 160 characters';
+  END IF;
+
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(
+      v_game,1,'answer',jsonb_build_object('text','   ')
+    );
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Funny Answers accepted an empty answer';
+  END IF;
+
+  v_result := public.submit_game_entry(
+    v_game,1,'answer',jsonb_build_object('text','  ' || repeat('x',160) || '  ')
+  );
+  IF v_result ->> 'entry_id' IS NULL THEN
+    RAISE EXCEPTION 'Funny Answers did not save a valid 160-character answer';
+  END IF;
+
+  SELECT payload ->> 'text' INTO v_stored_text
+  FROM public.game_entries
+  WHERE match_game_id=v_game AND round_no=1
+    AND player_id=(SELECT id FROM public.players WHERE room_id=v_room AND user_id=v_answer_user)
+    AND entry_key='answer';
+  IF char_length(v_stored_text) <> 160 THEN
+    RAISE EXCEPTION 'Funny Answers did not trim and store the answer correctly';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_judge_user::text,false);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(
+      v_game,1,'answer',jsonb_build_object('text','Judge cannot answer')
+    );
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Funny Answers allowed the judge to submit a player answer';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  v_cards := public.host_prepare_funny_cards(v_game,2,ARRAY['Test decoy']);
+  IF NOT coalesce((v_cards ->> 'no_answers')::boolean,false) THEN
+    RAISE EXCEPTION 'Funny Answers did not skip a round with no submitted answers';
+  END IF;
+END;
+$$;

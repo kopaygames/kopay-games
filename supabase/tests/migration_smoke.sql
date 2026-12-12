@@ -72,6 +72,7 @@ BEGIN
     'host_advance_match_game',
     'host_prepare_draw_word_options',
     'host_auto_select_artist_word',
+    'host_auto_select_hero_choice',
     'get_artist_draw_word_options',
     'host_prepare_bluff_fact',
     'host_reveal_bluff_story',
@@ -338,6 +339,62 @@ BEGIN
   END;
   IF NOT v_blocked THEN
     RAISE EXCEPTION '18+ match must be blocked before all age confirmations';
+  END IF;
+END;
+$$;
+
+
+-- A timed-out hero still gets a private, valid server-selected option, then
+-- the HOST can start predictions without exposing the selected choice.
+DO $$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_hero_user uuid := gen_random_uuid();
+  v_other_user uuid := gen_random_uuid();
+  v_hero uuid;
+  v_room uuid;
+  v_match uuid;
+  v_game uuid;
+  v_result jsonb;
+  v_entry jsonb;
+  v_public jsonb;
+  v_choice integer;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_hero_user),(v_other_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('940001',v_host,'in_match',2) RETURNING id INTO v_room;
+
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_hero_user,'Hero') RETURNING id INTO v_hero;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_other_user,'Predictor');
+
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['what-would-you-do'],1) RETURNING id INTO v_match;
+
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(
+    v_match,'what-would-you-do',1,'active','hero-choice',
+    jsonb_build_object(
+      'round_no',1,
+      'hero_player_id',v_hero,
+      'options',jsonb_build_array('A','B','C','D')
+    )
+  ) RETURNING id INTO v_game;
+
+  v_result := public.host_auto_select_hero_choice(v_game,1);
+  SELECT payload INTO v_entry FROM public.game_entries
+  WHERE match_game_id=v_game AND round_no=1 AND player_id=v_hero AND entry_key='hero-choice';
+  SELECT public_state INTO v_public FROM public.match_games WHERE id=v_game;
+  v_choice := (v_entry ->> 'choice')::integer;
+
+  IF NOT coalesce((v_result ->> 'auto_selected')::boolean,false)
+     OR v_choice NOT BETWEEN 0 AND 3
+     OR NOT coalesce((v_public ->> 'hero_choice_submitted')::boolean,false)
+     OR v_public ? 'hero_choice' THEN
+    RAISE EXCEPTION 'Hero timeout fallback failed or exposed the secret choice';
   END IF;
 END;
 $$;

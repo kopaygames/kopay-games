@@ -140,7 +140,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public, auth, pg_temp
-as $
+as $$
 declare
   v_options jsonb := coalesce(p_game_options, '{}'::jsonb);
   v_mode text := coalesce(p_content_mode, 'all');
@@ -169,7 +169,7 @@ begin
 
   return jsonb_build_object('content_mode', v_mode, 'game_options', v_options);
 end;
-$;
+$$;
 
 -- Start the currently selected match game. The HOST remains a non-player.
 create or replace function public.host_start_match_game(p_match_id uuid)
@@ -729,7 +729,7 @@ begin
     'is_correct', v_correct
   );
 end;
-$;
+$$;
 
 -- Store a quiz answer key in a host-only table; players cannot query it.
 create or replace function public.host_set_game_secret(
@@ -850,14 +850,14 @@ begin
     'card_count', jsonb_array_length(v_cards)
   );
 end;
-$;
+$$;
 
 create or replace function public.get_funny_vote_cards(p_match_game_id uuid)
 returns jsonb
 language plpgsql
 security definer
 set search_path = public, auth, pg_temp
-as $
+as $$
 declare
   v_room uuid;
   v_judge uuid;
@@ -885,7 +885,7 @@ begin
 
   return coalesce(v_cards,'[]'::jsonb);
 end;
-$;
+$$;
 
 create or replace function public.host_reveal_game_round(
   p_match_game_id uuid,
@@ -1441,7 +1441,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public, auth, pg_temp
-as $
+as $$
 declare
   v_room_id uuid;
   v_storyteller_id uuid;
@@ -1484,7 +1484,7 @@ begin
 
   return jsonb_build_object('story_revealed',true);
 end;
-$;
+$$;
 
 create or replace function public.host_prepare_quiz_secret(
   p_match_game_id uuid,

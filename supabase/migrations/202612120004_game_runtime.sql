@@ -524,6 +524,7 @@ begin
     and mg.status = 'active'
     and m.status = 'in_progress'
     and mg.phase_paused_at is null
+    and coalesce((mg.public_state ->> 'round_revealed')::boolean,false) = false
     and (
       mg.phase_started_at is null
       or clock_timestamp() <= mg.phase_started_at + make_interval(secs => mg.phase_duration_seconds)
@@ -1169,7 +1170,8 @@ begin
   into v_game_key, v_room_id, v_judge_id
   from public.match_games mg
   join public.matches m on m.id = mg.match_id
-  where mg.id = p_match_game_id;
+  where mg.id = p_match_game_id
+  for update of mg;
 
   if not found or not public.is_room_host(v_room_id) then
     raise exception 'Only the HOST can reveal a game round';

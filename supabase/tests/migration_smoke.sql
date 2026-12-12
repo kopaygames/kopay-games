@@ -3,6 +3,22 @@ DECLARE
   v_function text;
   v_policy_count integer;
 BEGIN
+  IF public.default_game_settings() -> 'game_durations' IS NULL
+     OR NOT (public.default_game_settings() -> 'game_durations' ?& ARRAY[
+       'funny-answers','draw-guess','bluff-master',
+       'quiz-chaos','what-would-you-do','reaction-battle'
+     ])
+     OR public.default_game_settings() #>> '{game_durations,draw-guess,guess_seconds}' <> '45' THEN
+    RAISE EXCEPTION 'Default game timing settings do not match the runtime game-key format';
+  END IF;
+
+  IF strpos(
+    pg_get_functiondef('public.update_room_settings(uuid,jsonb)'::regprocedure),
+    'v_field=''guess_seconds'''
+  ) = 0 THEN
+    RAISE EXCEPTION 'HOST room settings RPC does not validate draw-guess guess_seconds';
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema='public' AND table_name='rooms' AND column_name='host_age_confirmed'

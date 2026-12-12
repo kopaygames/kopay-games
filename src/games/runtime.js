@@ -150,6 +150,22 @@ function renderSvgDrawing(snapshot, roundNo) {
   return '<svg class="game-live-drawing" viewBox="0 0 1000 560" role="img" aria-label="Текущий рисунок">' + paths + '</svg>'
 }
 
+function hasTiedQuizLeader(scores) {
+  const values = Object.values(scores || {}).map((value) => Number(value || 0))
+  if (values.length < 2) return false
+  const best = Math.max(...values)
+  return values.filter((value) => value === best).length > 1
+}
+
+function quizTiebreakWinner(entries) {
+  return (entries || [])
+    .filter((entry) => entry.entry_key === 'quiz-answer' && entry.payload?.is_correct)
+    .sort((a,b) =>
+      new Date(a.submitted_at || 0).getTime() - new Date(b.submitted_at || 0).getTime() ||
+      String(a.id || '').localeCompare(String(b.id || ''))
+    )[0] || null
+}
+
 function getHostAction(game, state) {
   const phase = game.phase_key
   if (game.status === 'waiting') return { action: 'start-game', label: 'Запустить мини-игру' }
@@ -160,7 +176,16 @@ function getHostAction(game, state) {
       : game.game_key === 'reaction-battle'
         ? Number(game.settings && game.settings.rounds || 5)
         : (state.round_total || 0)
-    if (state.round_no >= total && total > 0) return { action: 'finish-game', label: 'Завершить мини-игру' }
+    if (state.round_no >= total && total > 0) {
+      if (
+        game.game_key === 'quiz-chaos' &&
+        hasTiedQuizLeader(state.scores) &&
+        Number(state.tiebreak_round_count || 0) < 3
+      ) {
+        return { action:'start-quiz-tiebreak', label:'Решающий вопрос — развязать ничью' }
+      }
+      return { action:'finish-game', label:'Завершить мини-игру' }
+    }
     return { action: 'start-round', label: phase === 'setup' ? 'Начать первый раунд' : 'Следующий раунд' }
   }
   if (phase === 'category-selection') {
@@ -269,8 +294,8 @@ function renderQuizHost(snapshot) {
     const visual = state.visual_prompt
       ? '<div class="quiz-visual-prompt" aria-label="Визуальная подсказка">' + h(state.visual_prompt) + '</div>'
       : ''
-    return '<div class="quiz-live-board"><div class="quiz-question-top"><span>ВОПРОС ' + questionNo + ' · ' + kind + '</span>' +
-      (state.is_bonus ? '<strong>2× ХАОС</strong>' : '<em>БИП-БИП!</em>') + '</div><h2>' + h(state.question || '') + '</h2>' +
+    return '<div class="quiz-live-board"><div class="quiz-question-top"><span>' + (state.is_tiebreak ? 'РЕШАЮЩИЙ ВОПРОС' : 'ВОПРОС ' + questionNo) + ' · ' + kind + '</span>' +
+      (state.is_tiebreak ? '<strong>СУДЬБА ИГРЫ</strong>' : state.is_bonus ? '<strong>2× ХАОС</strong>' : '<em>БИП-БИП!</em>') + '</div><h2>' + h(state.question || '') + '</h2>' +
       visual + '<div class="quiz-options-grid">' + options + '</div>' + progress +
       (snapshot.currentGame.phase_key === 'question-reveal' && q ? '<div class="quiz-correct-answer">ПРАВИЛЬНО: ' + h(q.options[Number(state.correct_option)]) + '<p>' + h(state.revealed_explanation || '') + '</p></div>' : '') +
       '</div>'
@@ -508,11 +533,18 @@ function renderPlayerQuiz(snapshot, session, me) {
     const visual = state.visual_prompt
       ? '<div class="quiz-visual-prompt" aria-label="Визуальная подсказка">' + h(state.visual_prompt) + '</div>'
       : ''
-    return '<div class="game-player-task quiz-player-task"><span>ВОПРОС ' + round + ' · ' + kind + (state.is_bonus ? ' · 2× ХАОС' : '') + '</span><h2>' + h(state.question || '') + '</h2>' +
+    return '<div class="game-player-task quiz-player-task"><span>' + (state.is_tiebreak ? 'РЕШАЮЩИЙ ВОПРОС' : 'ВОПРОС ' + round) + ' · ' + kind + (state.is_tiebreak ? ' · СУДЬБА ИГРЫ' : state.is_bonus ? ' · 2× ХАОС' : '') + '</span><h2>' + h(state.question || '') + '</h2>' +
       visual + renderChoiceButtons(state.options || [], 'quiz-answer', 'choice', answer && answer.payload.choice) +
       '<p>' + (answer ? 'Твой текущий ответ сохранён. Можно изменить до окончания времени.' : 'Выбери один вариант. Ответ можно изменить до окончания времени.') + '</p></div>'
   }
   if (snapshot.currentGame.phase_key === 'question-reveal') {
+    if (state.is_tiebreak) {
+      const winner = quizTiebreakWinner(entriesFor(snapshot,round,'quiz-answer'))
+      const won = winner && winner.player_id === session.playerId
+      const title = won ? 'Ты выиграл решающий вопрос! +1' :
+        answer && answer.payload.is_correct ? 'Верно, но другой игрок ответил быстрее' : 'Ответ раскрыт'
+      return '<div class="game-player-wait"><h2>' + title + '</h2><p>' + h(state.revealed_explanation || '') + '</p></div>'
+    }
     return '<div class="game-player-wait"><h2>' + (answer && answer.payload.is_correct ? 'Верно! +' + (state.is_bonus ? 200 : 100) : 'Ответ раскрыт') + '</h2><p>' + h(state.revealed_explanation || '') + '</p></div>'
   }
   return '<div class="game-player-wait"><h2>Бип готовит вопрос</h2></div>'
@@ -784,12 +816,25 @@ function calculateRound(snapshot, revealedEntries) {
       'Рассказчику поверили ' + persuaded + ' игроков. ' + (revealedFact.truth || '') + ' ' + (revealedFact.explanation || '')
   } else if (game.game_key === 'quiz-chaos') {
     const answers = revealedEntries.filter((entry) => entry.round_no === round && entry.entry_key === 'quiz-answer')
-    const award = state.is_bonus ? 200 : 100
-    answers.forEach((entry) => { if (entry.payload.is_correct) result[entry.player_id] = award })
     const question = QUIZ_QUESTIONS.find((item) => item.id === state.question_id)
-    title = question ? question.options[Number(state.correct_option)] : 'Ответ раскрыт'
-    description = (state.revealed_explanation || '') + (state.is_bonus ? ' Бонусный вопрос: двойные очки!' : '')
-    answer = title
+    if (state.is_tiebreak) {
+      const winner = quizTiebreakWinner(answers)
+      if (winner) result[winner.player_id] = 1
+      title = 'Решающий вопрос'
+      description = winner
+        ? 'Ничья разрешена! Первым правильный ответ дал ' + ((snapshot.players.find((p) => p.id === winner.player_id) || {}).nickname || 'игрок') + '. +1 очко.'
+        : 'Никто не ответил правильно. Ничья сохраняется — понадобится ещё один решающий вопрос.'
+    } else {
+      const award = state.is_bonus ? 200 : 100
+      answers.forEach((entry) => { if (entry.payload.is_correct) result[entry.player_id] = award })
+      title = question ? question.options[Number(state.correct_option)] : 'Ответ раскрыт'
+      description = (state.revealed_explanation || '') + (state.is_bonus ? ' Бонусный вопрос: двойные очки!' : '')
+    }
+    if (state.is_tiebreak) {
+      answer = title
+    } else {
+      answer = title
+    }
   } else if (game.game_key === 'what-would-you-do') {
     const heroEntry = revealedEntries.find((entry) => entry.round_no === round && entry.entry_key === 'hero-choice')
     const heroChoice = heroEntry && String(heroEntry.payload.choice)
@@ -860,6 +905,31 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     await refresh()
     return
   }
+  if (action === 'start-quiz-tiebreak') {
+    const used = usedContent(state)
+    const question = pickRandom(QUIZ_QUESTIONS,1,(item)=>!used.includes(item.id))[0] ||
+      QUIZ_QUESTIONS[(Number(state.tiebreak_round_count || 0)) % QUIZ_QUESTIONS.length]
+    const nextRound = Number(state.round_no || 0) + 1
+    const nextState = Object.assign({},state,{
+      stage:'question',
+      round_no:nextRound,
+      question_id:question.id,
+      question:question.question,
+      question_type:question.question_type || 'multiple-choice',
+      visual_prompt:question.visual_prompt || null,
+      options:question.options,
+      is_bonus:false,
+      is_tiebreak:true,
+      tiebreak_round_count:Number(state.tiebreak_round_count || 0) + 1,
+      used_content_ids:used.includes(question.id) ? used : used.concat(question.id),
+      round_result:null
+    })
+    await hostPrepareQuizSecret(game.id,nextRound,question.id)
+    await hostSetGamePhase(game.id,'question',Number(game.settings && game.settings.question_seconds || 15),nextState)
+    await refresh()
+    return
+  }
+
   if (action === 'start-round') {
     const data = startRoundData(snapshot)
 

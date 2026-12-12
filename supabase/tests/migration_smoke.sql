@@ -281,6 +281,10 @@ DECLARE
   v_game uuid;
   v_adult jsonb;
   v_cards jsonb;
+  v_what_game uuid;
+  v_scenario jsonb;
+  v_used_scenario_ids text[] := ARRAY[]::text[];
+  v_scenario_index integer;
   v_denied boolean := false;
 BEGIN
   INSERT INTO auth.users(id) VALUES(v_host),(v_p1_user),(v_p2_user);
@@ -322,6 +326,27 @@ BEGIN
   IF (v_cards ->> 'card_count')::integer <> 2 THEN
     RAISE EXCEPTION 'HOST did not use private adult decoys to prepare the answer cards';
   END IF;
+
+  -- An 18+ What Would You Do match must have enough unique situations for a
+  -- full four-player match, not just the first round.
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['what-would-you-do'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'what-would-you-do',1,'active','setup','{}'::jsonb)
+  RETURNING id INTO v_what_game;
+
+  FOR v_scenario_index IN 1..4 LOOP
+    v_scenario := public.host_pick_adult_what_scenario(v_what_game,v_used_scenario_ids);
+    IF coalesce((v_scenario ->> 'available')::boolean,false)
+       OR v_scenario ->> 'id' IS NULL
+       OR jsonb_array_length(v_scenario -> 'options') <> 4 THEN
+      RAISE EXCEPTION '18+ What Would You Do scenario % is unavailable or malformed',v_scenario_index;
+    END IF;
+    IF v_scenario ->> 'id'=ANY(v_used_scenario_ids) THEN
+      RAISE EXCEPTION '18+ What Would You Do returned a repeated scenario';
+    END IF;
+    v_used_scenario_ids := array_append(v_used_scenario_ids,v_scenario ->> 'id');
+  END LOOP;
 
   INSERT INTO public.rooms(code,host_user_id,status,max_players,settings)
   VALUES('930002',v_host,'in_match',2,'{"content_mode":"all"}'::jsonb)

@@ -98,7 +98,7 @@ function renderHome() {
   app.innerHTML =
     '<div class="noise"></div>' +
     '<header class="topbar"><a class="brand" href="#" aria-label="KOPAY GAMES"><span class="brand-mark">K</span><span>KOPAY <i>GAMES</i></span></a>' +
-    '<div class="top-meta"><span class="live-dot"></span> PARTY PLATFORM <span class="version">V0.2</span></div></header>' +
+    '<div class="top-meta"><span class="live-dot"></span> PARTY PLATFORM <span class="version">V0.3</span></div></header>' +
     '<main><section class="hero"><div class="eyebrow"><span></span> YOUR GAME NIGHT STARTS HERE</div>' +
     '<h1>ИГРАЙ<br/><span>ВМЕСТЕ.</span></h1>' +
     '<p class="hero-copy">Один большой экран. До четырёх игроков. Шесть способов<br class="desktop"/> проверить вашу дружбу.</p>' +
@@ -471,7 +471,7 @@ function renderHostRoom() {
     '<div class="host-layout"><section class="host-panel players-panel"><div class="panel-heading"><div><div class="eyebrow">PLAYER POD</div><h2>УЧАСТНИКИ</h2></div><span>' + connected.length + ' В СЕТИ</span></div>' +
     '<div class="player-list">' + renderPlayerCards(players, null) + '</div><div class="host-identity"><span class="host-avatar">K</span><div><strong>' + escapeHtml(room.host_nickname || roomSession.nickname || 'HOST') + '</strong><small>HOST · БОЛЬШОЙ ЭКРАН · НЕ ИГРОК</small></div><badge class="host-online">ВЕДУЩИЙ</badge></div></section>' +
     '<div class="host-stage-column">' + stagePanel + showSettings + '</div></div>' +
-    '<div class="room-bottom"><span>KOPAY GAMES · HOST SCREEN</span><span>ДО 4 ИГРОКОВ + HOST</span><span>V0.2</span></div></main>'
+    '<div class="room-bottom"><span>KOPAY GAMES · HOST SCREEN</span><span>ДО 4 ИГРОКОВ + HOST</span><span>V0.3</span></div></main>'
 
   document.querySelector('#home-brand').addEventListener('click', function (event) {
     event.preventDefault()

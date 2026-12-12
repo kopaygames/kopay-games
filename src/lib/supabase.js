@@ -7,8 +7,28 @@ export const isSupabaseConfigured = Boolean(
   supabaseUrl && supabasePublishableKey
 )
 
-// Keep the app usable in local preview even before environment variables are set.
-// Multiplayer features should check isSupabaseConfigured before making requests.
 export const supabase = isSupabaseConfigured
-  ? createClient(supabaseUrl, supabasePublishableKey)
+  ? createClient(supabaseUrl, supabasePublishableKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true
+      }
+    })
   : null
+
+// Each browser gets a Supabase-managed anonymous account.
+// No email or password is required for players.
+export async function signInAsGuest() {
+  if (!supabase) {
+    throw new Error('Supabase is not configured. Check your .env.local file.')
+  }
+
+  const { data, error } = await supabase.auth.getSession()
+  if (error) throw error
+  if (data.session) return data.session
+
+  const result = await supabase.auth.signInAnonymously()
+  if (result.error) throw result.error
+  return result.data.session
+}

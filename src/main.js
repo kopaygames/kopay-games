@@ -795,4 +795,12 @@ async function restoreSavedRoom() {
   }
 }
 
+// Best-effort disconnect when a player closes or navigates away from the tab.
+// The server-side heartbeat timeout remains the fallback if the browser aborts this request.
+window.addEventListener('pagehide', function () {
+  if (roomSession && roomSession.role === 'player') {
+    leaveRoom(roomSession.roomId).catch(function () {})
+  }
+})
+
 restoreSavedRoom()

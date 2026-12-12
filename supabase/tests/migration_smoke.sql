@@ -29,6 +29,17 @@ BEGIN
     RAISE EXCEPTION 'game_secrets table was not created';
   END IF;
 
+  IF to_regclass('public.funny_prompt_bank') IS NULL THEN
+    RAISE EXCEPTION 'Funny Answers server prompt bank is missing';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.funny_prompt_bank'::regclass)
+     OR has_table_privilege('authenticated','public.funny_prompt_bank','SELECT') THEN
+    RAISE EXCEPTION 'Funny Answers prompt bank is readable by clients';
+  END IF;
+  IF (SELECT count(*) FROM public.funny_prompt_bank) <> 18 THEN
+    RAISE EXCEPTION 'Funny Answers server prompt bank seed count is incorrect';
+  END IF;
+
   IF to_regclass('public.draw_word_bank') IS NULL
      OR to_regclass('public.bluff_fact_bank') IS NULL
      OR to_regclass('public.quiz_answer_bank') IS NULL
@@ -78,6 +89,7 @@ BEGIN
     'host_reveal_bluff_story',
     'host_prepare_quiz_secret',
     'host_show_draw_hint',
+    'host_pick_funny_prompt',
     'host_pick_adult_funny_prompt',
     'host_pick_adult_what_scenario'
   ]
@@ -1337,3 +1349,80 @@ BEGIN
   IF v_points <> 3 THEN RAISE EXCEPTION 'Fastest valid reaction did not receive three points'; END IF;
 END;
 $remaining_games$;
+
+ 
+-- Funny Answers prompts stay server-side; the judge sees a shuffled deck
+-- without metadata revealing which cards are real and which are decoys.
+DO $funny_prompt_smoke$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_judge_user uuid := gen_random_uuid();
+  v_answer_user uuid := gen_random_uuid();
+  v_judge uuid;
+  v_room uuid;
+  v_match uuid;
+  v_game uuid;
+  v_prompt jsonb;
+  v_secret jsonb;
+  v_cards jsonb;
+  v_denied boolean := false;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_judge_user),(v_answer_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('950002',v_host,'in_match',2) RETURNING id INTO v_room;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_judge_user,'Judge') RETURNING id INTO v_judge;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_answer_user,'Answerer');
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['funny-answers'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'funny-answers',1,'active','category-selection',
+    jsonb_build_object('round_no',1,'judge_player_id',v_judge))
+  RETURNING id INTO v_game;
+
+  v_prompt := public.host_pick_funny_prompt(v_game,1,'relationships',ARRAY[]::text[]);
+  IF v_prompt ->> 'id' IS NULL OR v_prompt ->> 'question' IS NULL OR v_prompt ? 'decoys' THEN
+    RAISE EXCEPTION 'Funny Answers exposed decoys with the selected prompt';
+  END IF;
+  SELECT payload INTO v_secret FROM public.game_secrets
+  WHERE match_game_id=v_game AND round_no=1 AND secret_key='funny-prompt';
+  IF jsonb_array_length(v_secret -> 'decoys') <> 4 THEN
+    RAISE EXCEPTION 'Funny Answers decoys were not kept server-side';
+  END IF;
+
+  UPDATE public.match_games SET phase_key='answer-writing',
+    phase_started_at=clock_timestamp(),phase_duration_seconds=60,
+    public_state=public_state || jsonb_build_object('question',v_prompt ->> 'question')
+  WHERE id=v_game;
+  PERFORM set_config('request.jwt.claim.sub',v_answer_user::text,false);
+  PERFORM public.submit_game_entry(v_game,1,'answer',jsonb_build_object('text','Мой настоящий ответ'));
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  UPDATE public.match_games SET phase_key='vote',
+    phase_started_at=clock_timestamp(),phase_duration_seconds=20 WHERE id=v_game;
+  v_cards := public.host_prepare_funny_cards(v_game,1,ARRAY[]::text[]);
+  IF (v_cards ->> 'card_count')::integer <> 2 THEN
+    RAISE EXCEPTION 'Funny Answers did not combine a player answer with a decoy';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_judge_user::text,false);
+  v_cards := public.get_funny_vote_cards(v_game);
+  IF jsonb_array_length(v_cards) <> 2 OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(v_cards) card WHERE card ? 'kind'
+  ) THEN
+    RAISE EXCEPTION 'Judge could identify real answers versus decoys';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_answer_user::text,false);
+  BEGIN
+    PERFORM public.get_funny_vote_cards(v_game);
+  EXCEPTION WHEN raise_exception THEN
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'Non-judge player can read the anonymous vote deck';
+  END IF;
+END;
+$funny_prompt_smoke$;

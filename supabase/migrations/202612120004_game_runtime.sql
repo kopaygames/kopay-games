@@ -103,7 +103,7 @@ alter table public.game_secrets
   drop constraint if exists game_secrets_secret_key_check;
 alter table public.game_secrets
   add constraint game_secrets_secret_key_check
-  check (secret_key in ('quiz-answer','bluff-fact','funny-cards','funny-prompt'));
+  check (secret_key in ('quiz-answer','bluff-fact','funny-cards','funny-prompt','reaction-schedule'));
 
 alter table public.game_entries enable row level security;
 alter table public.game_secrets enable row level security;
@@ -2416,6 +2416,97 @@ begin
   return v_payload - 'decoys';
 end;
 $funny_prompt$;
+
+
+
+-- All participants receive one shared reaction schedule for each round.
+-- It is stored privately and returned only through this membership-checked RPC.
+create or replace function public.get_reaction_schedule(
+  p_match_game_id uuid,
+  p_round_no integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $reaction_schedule$
+declare
+  v_room uuid;
+  v_started_at timestamptz;
+  v_schedule jsonb;
+  v_delay_ms integer;
+  v_false_delay_ms integer;
+  v_signal_at timestamptz;
+  v_false_at timestamptz;
+begin
+  if p_round_no is null or p_round_no not between 1 and 100 then
+    raise exception 'Invalid reaction round';
+  end if;
+
+  select m.room_id, mg.phase_started_at
+  into v_room, v_started_at
+  from public.match_games mg
+  join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id
+    and mg.game_key='reaction-battle'
+    and mg.phase_key='signal'
+    and mg.status='active'
+    and m.status='in_progress'
+    and (mg.public_state ->> 'round_no')::integer=p_round_no
+    and mg.phase_paused_at is null
+  for update of mg;
+
+  if not found or v_started_at is null then
+    raise exception 'Reaction round is not active';
+  end if;
+
+  if not exists (
+    select 1 from public.players
+    where room_id=v_room
+      and user_id=auth.uid()
+      and is_connected
+  ) then
+    raise exception 'Only connected players can receive the reaction schedule';
+  end if;
+
+  select payload into v_schedule
+  from public.game_secrets
+  where match_game_id=p_match_game_id
+    and round_no=p_round_no
+    and secret_key='reaction-schedule';
+
+  if v_schedule is null
+     or (v_schedule ->> 'phase_started_at')::timestamptz <> v_started_at then
+    v_delay_ms := 1600 + floor(random()*2400)::integer;
+    v_false_delay_ms := null;
+    if random() < 0.28 then
+      v_false_delay_ms := 400 + floor(random()*greatest(1,v_delay_ms-900))::integer;
+    end if;
+
+    v_signal_at := v_started_at + make_interval(secs => v_delay_ms::numeric / 1000);
+    v_false_at := case
+      when v_false_delay_ms is null then null
+      else v_started_at + make_interval(secs => v_false_delay_ms::numeric / 1000)
+    end;
+
+    v_schedule := jsonb_build_object(
+      'phase_started_at',v_started_at,
+      'signal_at',v_signal_at,
+      'false_cue_at',v_false_at
+    );
+
+    insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
+    values(p_match_game_id,p_round_no,'reaction-schedule',v_schedule)
+    on conflict(match_game_id,round_no,secret_key)
+    do update set payload=excluded.payload;
+  end if;
+
+  return v_schedule;
+end;
+$reaction_schedule$;
+
+revoke all on function public.get_reaction_schedule(uuid,integer) from public,anon;
+grant execute on function public.get_reaction_schedule(uuid,integer) to authenticated;
 
 revoke all on function public.host_prepare_draw_word_options(uuid,integer,text) from public,anon;
 revoke all on function public.host_auto_select_artist_word(uuid,integer) from public,anon;

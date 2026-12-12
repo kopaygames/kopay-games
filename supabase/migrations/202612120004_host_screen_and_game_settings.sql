@@ -16,7 +16,7 @@ alter table public.match_games
   add column if not exists phase_key text,
   add column if not exists phase_started_at timestamptz,
   add column if not exists phase_duration_seconds integer
-    check (phase_duration_seconds is null or phase_duration_seconds between 1 and 600);
+    check (phase_duration_seconds is null or phase_duration_seconds between 3 and 300);
 
 -- Remove the old HOST-as-player row from rooms created by v0.1.
 -- Existing guest players and the room code are preserved.
@@ -52,6 +52,7 @@ $$;
 
 -- HOST may see all submissions/votes for the public game screen.
 drop policy if exists "players can read their own game votes" on public.game_votes;
+drop policy if exists "players and host can read game votes" on public.game_votes;
 create policy "players and host can read game votes"
 on public.game_votes for select to authenticated
 using (

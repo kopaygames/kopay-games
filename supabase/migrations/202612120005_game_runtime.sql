@@ -64,6 +64,17 @@ create table if not exists public.game_secrets (
   unique (match_game_id, round_no, secret_key)
 );
 
+-- Reconcile the key constraint even when this migration is re-applied to
+-- a database that already has the earlier, narrower game_secrets definition.
+alter table public.game_secrets
+  drop constraint if exists game_secrets_secret_key_check;
+alter table public.game_secrets
+  add constraint game_secrets_secret_key_check
+  check (secret_key in (
+    'funny-cards', 'funny-prompt', 'bluff-fact',
+    'quiz-answer', 'reaction-schedule'
+  ));
+
 create index if not exists game_secrets_match_round_idx
   on public.game_secrets(match_game_id, round_no);
 

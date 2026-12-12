@@ -929,8 +929,11 @@ declare
   v_count integer;
   v_selected_token uuid;
   v_cards jsonb;
+  v_judge_id uuid;
+  v_auto_selected boolean := false;
 begin
-  select mg.game_key, m.room_id into v_game_key, v_room_id
+  select mg.game_key, m.room_id, (mg.public_state ->> 'judge_player_id')::uuid
+  into v_game_key, v_room_id, v_judge_id
   from public.match_games mg
   join public.matches m on m.id = mg.match_id
   where mg.id = p_match_game_id;
@@ -964,6 +967,19 @@ begin
       select (card ->> 'token')::uuid into v_selected_token
       from jsonb_array_elements(coalesce(v_cards,'[]'::jsonb)) card
       order by random() limit 1;
+
+      if v_selected_token is not null and v_judge_id is not null then
+        insert into public.game_entries(
+          match_game_id,round_no,player_id,entry_key,payload,is_revealed
+        )
+        values(
+          p_match_game_id,p_round_no,v_judge_id,'judge-vote',
+          jsonb_build_object('card_token',v_selected_token,'auto_selected',true),
+          true
+        )
+        on conflict(match_game_id,round_no,player_id,entry_key) do nothing;
+        v_auto_selected := true;
+      end if;
     else
       select (ge.payload ->> 'card_token')::uuid into v_selected_token
       from public.game_entries ge
@@ -976,10 +992,7 @@ begin
     update public.match_games
     set public_state = public_state || jsonb_build_object(
       'selected_card_token', v_selected_token,
-      'auto_selected', not exists (
-        select 1 from public.game_entries
-        where match_game_id=p_match_game_id and round_no=p_round_no and entry_key='judge-vote'
-      ),
+      'auto_selected', v_auto_selected,
       'vote_cards', coalesce(v_cards,'[]'::jsonb)
     )
     where id=p_match_game_id;
@@ -1027,64 +1040,217 @@ as $$
 declare
   v_room_id uuid;
   v_match_id uuid;
+  v_game_key text;
   v_player_count integer;
-  v_current_count integer;
+  v_player record;
+  v_points integer;
+  v_round integer;
+  v_rounds integer;
+  v_count integer;
+  v_role text;
+  v_storyteller_id uuid;
+  v_hero_id uuid;
+  v_hero_choice text;
+  v_results jsonb := '[]'::jsonb;
 begin
-  select m.room_id, m.id into v_room_id, v_match_id
+  select m.room_id, m.id, mg.game_key,
+         greatest(
+           coalesce((mg.public_state ->> 'round_no')::integer,0),
+           coalesce((
+             select max(ge.round_no) from public.game_entries ge
+             where ge.match_game_id=mg.id
+           ),0)
+         )
+  into v_room_id, v_match_id, v_game_key, v_rounds
   from public.match_games mg
-  join public.matches m on m.id = mg.match_id
-  where mg.id = p_match_game_id
-    and m.status = 'in_progress'
+  join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id
+    and m.status='in_progress'
   for update of mg;
 
   if not found or not public.is_room_host(v_room_id) then
     raise exception 'Only the HOST can finalize a mini-game';
   end if;
 
-  if jsonb_typeof(p_results) <> 'array' then
-    raise exception 'Results must be a JSON array';
-  end if;
-
   select count(*) into v_player_count
-  from public.players where room_id = v_room_id;
+  from public.players
+  where room_id=v_room_id;
 
-  if jsonb_array_length(p_results) <> v_player_count then
-    raise exception 'Results must include every player exactly once';
-  end if;
+  -- Compute the authoritative score for every player from submitted entries.
+  for v_player in
+    select p.id
+    from public.players p
+    where p.room_id=v_room_id
+    order by p.joined_at
+  loop
+    v_points := 0;
 
-  select count(*) into v_current_count
-  from (
-    select (value ->> 'player_id')::uuid as player_id
-    from jsonb_array_elements(p_results)
-    group by (value ->> 'player_id')::uuid
-  ) grouped_players;
+    if v_game_key='funny-answers' then
+      select coalesce(count(*)*2,0)::integer into v_points
+      from public.game_entries answer_entry
+      join public.game_entries judge_entry
+        on judge_entry.match_game_id=answer_entry.match_game_id
+       and judge_entry.round_no=answer_entry.round_no
+       and judge_entry.entry_key='judge-vote'
+       and judge_entry.payload ->> 'card_token'=answer_entry.card_token::text
+      where answer_entry.match_game_id=p_match_game_id
+        and answer_entry.player_id=v_player.id
+        and answer_entry.entry_key='answer'
+        and answer_entry.card_token is not null;
 
-  if v_current_count <> v_player_count then
-    raise exception 'Duplicate or missing player results';
-  end if;
+    elsif v_game_key='draw-guess' then
+      select coalesce(sum(
+        case
+          when coalesce((guess_entry.payload ->> 'is_correct')::boolean,false) then
+            case coalesce((guess_entry.payload ->> 'place')::integer,0)
+              when 1 then 3 when 2 then 2 when 3 then 1 else 0
+            end
+          else 0
+        end
+      ),0)::integer into v_points
+      from public.game_entries guess_entry
+      where guess_entry.match_game_id=p_match_game_id
+        and guess_entry.player_id=v_player.id
+        and guess_entry.entry_key='guess';
 
-  if exists (
-    select 1
-    from jsonb_array_elements(p_results) result
-    where not (result ? 'player_id')
-       or not (result ? 'points')
-       or (result ->> 'points') !~ '^[0-9]+$'
-       or coalesce(jsonb_typeof(result -> 'result_data'),'object') <> 'object'
-       or not exists (
-         select 1 from public.players p
-         where p.room_id = v_room_id
-           and p.id = (result ->> 'player_id')::uuid
-       )
-  ) then
-    raise exception 'Invalid player result';
-  end if;
+      select v_points + coalesce(sum(round_guesses.correct_count),0)::integer
+      into v_points
+      from (
+        select artist_entry.round_no, count(guess_entry.id)::integer as correct_count
+        from public.game_entries artist_entry
+        left join public.game_entries guess_entry
+          on guess_entry.match_game_id=artist_entry.match_game_id
+         and guess_entry.round_no=artist_entry.round_no
+         and guess_entry.entry_key='guess'
+         and coalesce((guess_entry.payload ->> 'is_correct')::boolean,false)
+        where artist_entry.match_game_id=p_match_game_id
+          and artist_entry.player_id=v_player.id
+          and artist_entry.entry_key='secret-word'
+        group by artist_entry.round_no
+      ) round_guesses;
+
+    elsif v_game_key='bluff-master' then
+      for v_round in
+        select role_entry.round_no
+        from public.game_entries role_entry
+        where role_entry.match_game_id=p_match_game_id
+          and role_entry.entry_key='private-role'
+      loop
+        select role_entry.payload ->> 'role', role_entry.player_id
+        into v_role, v_storyteller_id
+        from public.game_entries role_entry
+        where role_entry.match_game_id=p_match_game_id
+          and role_entry.round_no=v_round
+          and role_entry.entry_key='private-role'
+        limit 1;
+
+        if v_player.id=v_storyteller_id then
+          select count(*)::integer into v_count
+          from public.game_entries ballot_entry
+          where ballot_entry.match_game_id=p_match_game_id
+            and ballot_entry.round_no=v_round
+            and ballot_entry.entry_key='ballot'
+            and ballot_entry.payload ->> 'choice' <> v_role;
+          v_points := v_points + coalesce(v_count,0);
+        else
+          select count(*)*2 into v_count
+          from public.game_entries ballot_entry
+          where ballot_entry.match_game_id=p_match_game_id
+            and ballot_entry.round_no=v_round
+            and ballot_entry.player_id=v_player.id
+            and ballot_entry.entry_key='ballot'
+            and ballot_entry.payload ->> 'choice'=v_role;
+          v_points := v_points + coalesce(v_count,0);
+        end if;
+      end loop;
+
+    elsif v_game_key='quiz-chaos' then
+      select coalesce(sum(
+        case
+          when coalesce((quiz_entry.payload ->> 'is_correct')::boolean,false) then
+            case when quiz_entry.round_no % 5=0 then 200 else 100 end
+          else 0
+        end
+      ),0)::integer into v_points
+      from public.game_entries quiz_entry
+      where quiz_entry.match_game_id=p_match_game_id
+        and quiz_entry.player_id=v_player.id
+        and quiz_entry.entry_key='quiz-answer';
+
+    elsif v_game_key='what-would-you-do' then
+      for v_round in
+        select hero_entry.round_no
+        from public.game_entries hero_entry
+        where hero_entry.match_game_id=p_match_game_id
+          and hero_entry.entry_key='hero-choice'
+      loop
+        select hero_entry.player_id,hero_entry.payload ->> 'choice'
+        into v_hero_id,v_hero_choice
+        from public.game_entries hero_entry
+        where hero_entry.match_game_id=p_match_game_id
+          and hero_entry.round_no=v_round
+          and hero_entry.entry_key='hero-choice'
+        limit 1;
+
+        if v_player.id=v_hero_id then
+          select count(*)::integer into v_count
+          from public.game_entries prediction_entry
+          where prediction_entry.match_game_id=p_match_game_id
+            and prediction_entry.round_no=v_round
+            and prediction_entry.entry_key='prediction'
+            and prediction_entry.payload ->> 'choice'=v_hero_choice;
+          v_points := v_points + coalesce(v_count,0);
+        else
+          select count(*)*2 into v_count
+          from public.game_entries prediction_entry
+          where prediction_entry.match_game_id=p_match_game_id
+            and prediction_entry.round_no=v_round
+            and prediction_entry.player_id=v_player.id
+            and prediction_entry.entry_key='prediction'
+            and prediction_entry.payload ->> 'choice'=v_hero_choice;
+          v_points := v_points + coalesce(v_count,0);
+        end if;
+      end loop;
+
+    elsif v_game_key='reaction-battle' then
+      with ranked_reactions as (
+        select
+          reaction_entry.player_id,
+          reaction_entry.round_no,
+          dense_rank() over (
+            partition by reaction_entry.round_no
+            order by (reaction_entry.payload ->> 'reaction_ms')::integer
+          ) as place
+        from public.game_entries reaction_entry
+        where reaction_entry.match_game_id=p_match_game_id
+          and reaction_entry.entry_key='reaction-result'
+          and not coalesce((reaction_entry.payload ->> 'false_start')::boolean,false)
+          and reaction_entry.payload ->> 'reaction_ms' is not null
+      )
+      select coalesce(sum(
+        case place when 1 then 3 when 2 then 2 when 3 then 1 else 0 end
+      ),0)::integer into v_points
+      from ranked_reactions
+      where player_id=v_player.id;
+    end if;
+
+    v_results := v_results || jsonb_build_array(jsonb_build_object(
+      'player_id',v_player.id,
+      'points',v_points,
+      'result_data',jsonb_build_object(
+        'game_key',v_game_key,
+        'rounds_played',v_rounds,
+        'scored_server_side',true
+      )
+    ));
+  end loop;
 
   with parsed as (
     select
       (value ->> 'player_id')::uuid as player_id,
       (value ->> 'points')::integer as points,
       coalesce(value -> 'result_data','{}'::jsonb) as result_data
-    from jsonb_array_elements(p_results)
+    from jsonb_array_elements(v_results)
   ),
   ranked as (
     select
@@ -1106,37 +1272,37 @@ begin
         when 3 then 5.0
         when 4 then 3.0
         else 0.0
-      end), 1) as match_points
+      end),1) as match_points
     from ranked
-    cross join lateral generate_series(0, ranked.tied_count - 1) as slots(offset_no)
-    group by ranked.player_id, ranked.points, ranked.result_data, ranked.place, ranked.tied_count
+    cross join lateral generate_series(0,ranked.tied_count-1) as slots(offset_no)
+    group by ranked.player_id,ranked.points,ranked.result_data,ranked.place,ranked.tied_count
   )
-  insert into public.player_game_results (
-    match_game_id, player_id, points, match_points, result_data
+  insert into public.player_game_results(
+    match_game_id,player_id,points,match_points,result_data
   )
-  select
-    p_match_game_id, player_id, points, match_points, result_data
+  select p_match_game_id,player_id,points,match_points,result_data
   from awards
-  on conflict (match_game_id, player_id)
+  on conflict(match_game_id,player_id)
   do update set
-    points = excluded.points,
-    match_points = excluded.match_points,
-    result_data = excluded.result_data;
+    points=excluded.points,
+    match_points=excluded.match_points,
+    result_data=excluded.result_data;
 
   update public.match_games
-  set status = 'finished',
-      phase_key = 'game-results',
-      phase_started_at = null,
-      phase_duration_seconds = null,
-      phase_paused_at = null,
-      paused_remaining_seconds = null,
-      finished_at = now()
-  where id = p_match_game_id;
+  set status='finished',
+      phase_key='game-results',
+      phase_started_at=null,
+      phase_duration_seconds=null,
+      phase_paused_at=null,
+      paused_remaining_seconds=null,
+      finished_at=now()
+  where id=p_match_game_id;
 
   return jsonb_build_object(
-    'match_game_id', p_match_game_id,
-    'player_count', v_player_count,
-    'match_points_awarded', true
+    'match_game_id',p_match_game_id,
+    'player_count',v_player_count,
+    'match_points_awarded',true,
+    'server_scored',true
   );
 end;
 $$;

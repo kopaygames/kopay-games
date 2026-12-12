@@ -713,8 +713,8 @@ function startRoundData(snapshot) {
   }
   if (game.game_key === 'reaction-battle') {
     const rounds = Number(game.settings && game.settings.rounds || 5)
-    // The signal schedule is generated privately on each player's device.
-    // Never place it in public_state: every participant can read that row.
+    // The shared cue schedule is stored in the server-only secret table.
+    // Only connected players receive it through the membership-checked RPC.
     return {
       phase: 'signal',
       duration: 9,
@@ -1297,36 +1297,57 @@ async function bindReaction(root, context) {
   button.disabled = false
   button.textContent = 'НЕ НАЖИМАЙ РАНЬШЕ ВРЕМЕНИ'
 
+  const persistSchedule = () => {
+    reactionSchedules.set(scheduleKey,schedule)
+    try {
+      sessionStorage.setItem(scheduleKey,JSON.stringify(schedule))
+    } catch (error) {
+      // The in-memory schedule remains stable until the round ends.
+    }
+  }
   const showFalseCue = () => {
     if (signalPerformanceAt !== null || button.disabled) return
     button.classList.add('is-false-cue')
     button.textContent = 'ЛОЖНЫЙ СИГНАЛ'
   }
   const activate = () => {
-    if (signalPerformanceAt !== null) return
-    // A server-stored absolute timestamp is shared by every participant.
-    // performance.now() remains the local high-resolution measurement clock.
-    signalPerformanceAt = signalAt - performance.timeOrigin
+    // Record when the green signal actually becomes visible on this device.
+    // Preserve that moment across Realtime re-renders and page restoration.
+    if (!Number.isFinite(Number(schedule.activatedAt))) {
+      schedule.activatedAt = Date.now()
+      persistSchedule()
+    }
+    signalPerformanceAt = Number(schedule.activatedAt) - performance.timeOrigin
     button.classList.remove('is-false-cue')
     button.classList.add('is-armed')
     button.textContent = 'ЖМИ!'
   }
-  if (falseCueAt !== null && falseCueAt < signalAt) {
-    const cueDelay = Math.max(0,falseCueAt - Date.now())
-    if (cueDelay === 0) showFalseCue()
-    else window.setTimeout(showFalseCue,cueDelay)
-  }
-  const delay = Math.max(0,signalAt - Date.now())
-  if (delay === 0) activate()
-  else window.setTimeout(activate,delay)
 
-  button.addEventListener('click',async () => {
+  if (Number.isFinite(Number(schedule.activatedAt))) {
+    activate()
+  } else {
+    if (falseCueAt !== null && falseCueAt < signalAt) {
+      const cueDelay = Math.max(0,falseCueAt - Date.now())
+      if (cueDelay === 0) showFalseCue()
+      else window.setTimeout(showFalseCue,cueDelay)
+    }
+    const delay = Math.max(0,signalAt - Date.now())
+    if (delay === 0) activate()
+    else window.setTimeout(activate,delay)
+  }
+
+  button.addEventListener('click',async (event) => {
     if (button.disabled) return
     button.disabled = true
-    const falseStart = signalPerformanceAt === null
+    // event.timeStamp reflects when the tap happened, not when a delayed
+    // event handler finally runs after a busy browser main thread.
+    const tapAt = Number.isFinite(Number(event.timeStamp))
+      ? Number(event.timeStamp)
+      : performance.now()
+    const falseStart = signalPerformanceAt === null || tapAt < signalPerformanceAt
     const reaction = {
       false_start:falseStart,
-      reaction_ms:falseStart ? null : Math.max(0,Math.round(performance.now()-signalPerformanceAt))
+      reaction_ms:falseStart ? null : Math.max(1,Math.round(tapAt-signalPerformanceAt))
     }
     try {
       await submitGameEntry(gameId,round,'reaction-result',reaction)

@@ -1973,7 +1973,8 @@ $$;
 
 create or replace function public.host_auto_select_artist_word(
   p_match_game_id uuid,
-  p_round_no integer
+  p_round_no integer,
+  p_allow_early boolean default false
 )
 returns jsonb
 language plpgsql
@@ -1985,8 +1986,12 @@ declare
   v_artist uuid;
   v_word_id text;
   v_word jsonb;
+  v_phase_started_at timestamptz;
+  v_phase_duration integer;
+  v_phase_paused_at timestamptz;
 begin
   select m.room_id,(mg.public_state ->> 'artist_player_id')::uuid,
+         mg.phase_started_at,mg.phase_duration_seconds,mg.phase_paused_at,
          case
            when jsonb_typeof(mg.public_state -> 'word_option_ids')='array'
              and jsonb_array_length(mg.public_state -> 'word_option_ids') > 0
@@ -1994,7 +1999,7 @@ begin
              floor(random() * jsonb_array_length(mg.public_state -> 'word_option_ids'))::integer
            else null
          end
-  into v_room,v_artist,v_word_id
+  into v_room,v_artist,v_phase_started_at,v_phase_duration,v_phase_paused_at,v_word_id
   from public.match_games mg join public.matches m on m.id=mg.match_id
   where mg.id=p_match_game_id
     and mg.game_key='draw-guess'
@@ -2003,6 +2008,18 @@ begin
   for update of mg;
   if not found or not public.is_room_host(v_room) then
     raise exception 'Only HOST can auto-select the drawing prompt';
+  end if;
+
+  if v_phase_paused_at is not null then
+    raise exception 'Cannot skip drawing word selection while the game is paused';
+  end if;
+  if not coalesce(p_allow_early,false)
+     and (
+       v_phase_started_at is null
+       or v_phase_duration is null
+       or clock_timestamp() < v_phase_started_at + make_interval(secs => v_phase_duration)
+     ) then
+    raise exception 'Drawing word selection has not timed out';
   end if;
 
   if exists (
@@ -2035,7 +2052,8 @@ $$;
 
 create or replace function public.host_auto_select_hero_choice(
   p_match_game_id uuid,
-  p_round_no integer
+  p_round_no integer,
+  p_allow_early boolean default false
 )
 returns jsonb
 language plpgsql
@@ -2047,11 +2065,17 @@ declare
   v_hero uuid;
   v_options jsonb;
   v_choice integer;
+  v_phase_started_at timestamptz;
+  v_phase_duration integer;
+  v_phase_paused_at timestamptz;
 begin
   select m.room_id,
          (mg.public_state ->> 'hero_player_id')::uuid,
-         mg.public_state -> 'options'
-  into v_room,v_hero,v_options
+         mg.public_state -> 'options',
+         mg.phase_started_at,
+         mg.phase_duration_seconds,
+         mg.phase_paused_at
+  into v_room,v_hero,v_options,v_phase_started_at,v_phase_duration,v_phase_paused_at
   from public.match_games mg
   join public.matches m on m.id=mg.match_id
   where mg.id=p_match_game_id
@@ -2062,6 +2086,18 @@ begin
 
   if not found or not public.is_room_host(v_room) then
     raise exception 'Only HOST can auto-select the hero answer';
+  end if;
+
+  if v_phase_paused_at is not null then
+    raise exception 'Cannot skip hero choice while the game is paused';
+  end if;
+  if not coalesce(p_allow_early,false)
+     and (
+       v_phase_started_at is null
+       or v_phase_duration is null
+       or clock_timestamp() < v_phase_started_at + make_interval(secs => v_phase_duration)
+     ) then
+    raise exception 'Hero selection has not timed out';
   end if;
 
   if exists (
@@ -2509,10 +2545,10 @@ revoke all on function public.get_reaction_schedule(uuid,integer) from public,an
 grant execute on function public.get_reaction_schedule(uuid,integer) to authenticated;
 
 revoke all on function public.host_prepare_draw_word_options(uuid,integer,text) from public,anon;
-revoke all on function public.host_auto_select_artist_word(uuid,integer) from public,anon;
-grant execute on function public.host_auto_select_artist_word(uuid,integer) to authenticated;
-revoke all on function public.host_auto_select_hero_choice(uuid,integer) from public,anon;
-grant execute on function public.host_auto_select_hero_choice(uuid,integer) to authenticated;
+revoke all on function public.host_auto_select_artist_word(uuid,integer,boolean) from public,anon;
+grant execute on function public.host_auto_select_artist_word(uuid,integer,boolean) to authenticated;
+revoke all on function public.host_auto_select_hero_choice(uuid,integer,boolean) from public,anon;
+grant execute on function public.host_auto_select_hero_choice(uuid,integer,boolean) to authenticated;
 revoke all on function public.get_artist_draw_word_options(uuid) from public,anon;
 revoke all on function public.host_prepare_bluff_fact(uuid,integer,text) from public,anon;
 revoke all on function public.host_reveal_bluff_story(uuid,integer) from public,anon;

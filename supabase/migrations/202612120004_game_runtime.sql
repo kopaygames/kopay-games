@@ -77,7 +77,10 @@ drop policy if exists "players read own or revealed game entries" on public.game
 create policy "players read own or revealed game entries"
 on public.game_entries for select to authenticated
 using (
-  public.is_own_player(player_id)
+  (
+    public.is_own_player(player_id)
+    and (entry_key <> 'quiz-answer' or is_revealed)
+  )
   or (
     is_revealed
     and exists (
@@ -466,7 +469,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public, auth, pg_temp
-as $$
+as $submit_game_entry$
 declare
   v_game_key text;
   v_phase text;
@@ -663,7 +666,7 @@ begin
       p_match_game_id, p_round_no, v_player_id, 'guess',
       jsonb_build_object(
         'attempts', v_attempts,
-        'is_correct', v_correct,
+        'is_correct', case when p_entry_key = 'guess' then v_correct else null end,
         'place', v_place
       ),
       v_now, v_now
@@ -856,7 +859,7 @@ begin
     'is_correct', v_correct
   );
 end;
-$$;
+$submit_game_entry$;
 
 -- Store a quiz answer key in a host-only table; players cannot query it.
 create or replace function public.host_set_game_secret(

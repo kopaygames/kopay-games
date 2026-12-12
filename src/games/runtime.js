@@ -1272,10 +1272,16 @@ async function bindReaction(root, context) {
     button.disabled = true
     button.textContent = 'СИГНАЛ СИНХРОНИЗИРУЕТСЯ'
     try {
+      const requestStarted = Date.now()
       const shared = await getReactionSchedule(gameId,round)
+      const requestFinished = Date.now()
+      const serverNow = Date.parse(shared.server_now)
+      const clockOffset = Number.isFinite(serverNow)
+        ? serverNow - ((requestStarted + requestFinished) / 2)
+        : 0
       schedule = {
-        signalAt: Date.parse(shared.signal_at),
-        falseCueAt: shared.false_cue_at == null ? null : Date.parse(shared.false_cue_at)
+        signalAt: Date.parse(shared.signal_at) - clockOffset,
+        falseCueAt: shared.false_cue_at == null ? null : Date.parse(shared.false_cue_at) - clockOffset
       }
       if (!Number.isFinite(schedule.signalAt)) throw new Error('Сервер не передал время сигнала.')
       reactionSchedules.set(scheduleKey,schedule)

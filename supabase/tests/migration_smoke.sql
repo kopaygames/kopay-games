@@ -1315,6 +1315,41 @@ BEGIN
   SET payload = jsonb_build_object('role','bluff')
   WHERE match_game_id=v_game AND round_no=1 AND player_id=v_p1 AND entry_key='private-role';
   v_role := 'bluff';
+
+  -- Only the storyteller can obtain the role, and story length is checked by
+  -- the database even when callers bypass the phone form.
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(v_game,1,'private-role','{}'::jsonb);
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'A non-storyteller player could draw the secret role';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(v_game,1,'story',jsonb_build_object('text','   '));
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Bluff Master accepted an empty story';
+  END IF;
+
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(v_game,1,'story',jsonb_build_object('text',repeat('x',281)));
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Bluff Master accepted a story longer than 280 characters';
+  END IF;
+
   PERFORM public.submit_game_entry(v_game,1,'story',jsonb_build_object('text','У осьминога два сердца помогают жабрам, а третье снабжает остальные органы.'));
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
   PERFORM public.host_reveal_bluff_story(v_game,1);

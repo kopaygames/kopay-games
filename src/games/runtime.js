@@ -1028,7 +1028,7 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     if (gameKey === 'funny-answers' && game.phase_key === 'answer-writing') return runHostAction('prepare-funny-vote', snapshot, session, onRefresh, onToast)
     if (gameKey === 'funny-answers' && game.phase_key === 'vote') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'draw-guess' && game.phase_key === 'word-selection') {
-      await hostAutoSelectArtistWord(game.id,Number(state.round_no || 1))
+      await hostAutoSelectArtistWord(game.id,Number(state.round_no || 1),true)
       const refreshed = onRefresh ? await onRefresh() : snapshot
       return runHostAction('start-drawing',refreshed || snapshot,session,onRefresh,onToast)
     }
@@ -1051,7 +1051,7 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     if (gameKey === 'quiz-chaos' && game.phase_key === 'question') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'what-would-you-do' && game.phase_key === 'hero-choice') {
       if (!state.hero_choice_submitted) {
-        await hostAutoSelectHeroChoice(game.id,Number(state.round_no || 1))
+        await hostAutoSelectHeroChoice(game.id,Number(state.round_no || 1),true)
         const refreshed = onRefresh ? await onRefresh() : snapshot
         return runHostAction('start-predictions',refreshed || snapshot,session,onRefresh,onToast)
       }

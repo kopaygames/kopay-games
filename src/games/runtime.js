@@ -1018,7 +1018,8 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     await refresh()
     return
   }
-  if (action === 'skip-stage') {
+  if (action === 'skip-stage' || action === 'timeout-stage') {
+    const allowEarly = action === 'skip-stage'
     if (gameKey === 'funny-answers' && game.phase_key === 'category-selection') {
       const chosen = pickRandom(FUNNY_CATEGORIES, 1)[0]
       await hostSetGamePhase(game.id,'category-selection',null,Object.assign({},state,{category:chosen.id,category_label:chosen.title,category_auto_selected:true}))
@@ -1028,7 +1029,7 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     if (gameKey === 'funny-answers' && game.phase_key === 'answer-writing') return runHostAction('prepare-funny-vote', snapshot, session, onRefresh, onToast)
     if (gameKey === 'funny-answers' && game.phase_key === 'vote') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'draw-guess' && game.phase_key === 'word-selection') {
-      await hostAutoSelectArtistWord(game.id,Number(state.round_no || 1),true)
+      await hostAutoSelectArtistWord(game.id,Number(state.round_no || 1),allowEarly)
       const refreshed = onRefresh ? await onRefresh() : snapshot
       return runHostAction('start-drawing',refreshed || snapshot,session,onRefresh,onToast)
     }
@@ -1051,7 +1052,7 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     if (gameKey === 'quiz-chaos' && game.phase_key === 'question') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'what-would-you-do' && game.phase_key === 'hero-choice') {
       if (!state.hero_choice_submitted) {
-        await hostAutoSelectHeroChoice(game.id,Number(state.round_no || 1),true)
+        await hostAutoSelectHeroChoice(game.id,Number(state.round_no || 1),allowEarly)
         const refreshed = onRefresh ? await onRefresh() : snapshot
         return runHostAction('start-predictions',refreshed || snapshot,session,onRefresh,onToast)
       }

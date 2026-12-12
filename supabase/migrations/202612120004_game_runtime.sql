@@ -646,11 +646,56 @@ begin
   end if;
 
   if p_entry_key in ('hero-choice','prediction') then
-    if coalesce(p_payload ->> 'choice','') !~ '^[0-3]
+    if coalesce(p_payload ->> 'choice','') !~ '^[0-3]$'
+       or (p_payload ->> 'choice')::integer >= jsonb_array_length(coalesce(v_public_state -> 'options','[]'::jsonb)) then
+      raise exception 'Choose one of the available options';
+    end if;
+
+    if p_entry_key = 'hero-choice'
+       and exists (
+         select 1 from public.game_entries
+         where match_game_id=p_match_game_id
+           and round_no=p_round_no
+           and player_id=v_player_id
+           and entry_key='hero-choice'
+       ) then
+      return jsonb_build_object('already_submitted',true);
+    end if;
+  end if;
+
+  if p_entry_key = 'reaction-result' then
+    select payload into v_existing
+    from public.game_entries
+    where match_game_id=p_match_game_id
+      and round_no=p_round_no
+      and player_id=v_player_id
+      and entry_key='reaction-result';
+
+    if v_existing is not null then
+      return jsonb_build_object(
+        'already_submitted',true,
+        'false_start',(v_existing ->> 'false_start')::boolean,
+        'reaction_ms',(v_existing ->> 'reaction_ms')::integer
+      );
+    end if;
+
+    if coalesce((p_payload ->> 'false_start')::boolean,false)
+       and p_payload ->> 'reaction_ms' is not null then
+      raise exception 'A false start cannot have a reaction time';
+    end if;
+
+    if not coalesce((p_payload ->> 'false_start')::boolean,false)
+       and coalesce((p_payload ->> 'reaction_ms')::integer,-1) < 0 then
+      raise exception 'Invalid reaction time';
+    end if;
+  end if;
+
+  if p_entry_key = 'quiz-answer' then
+    select payload into v_secret
     from public.game_secrets
-    where match_game_id = p_match_game_id
-      and round_no = p_round_no
-      and secret_key = 'quiz-answer';
+    where match_game_id=p_match_game_id
+      and round_no=p_round_no
+      and secret_key='quiz-answer';
 
     if v_secret is null then
       raise exception 'Quiz answer key was not prepared by HOST';
@@ -659,7 +704,7 @@ begin
     v_correct := lower(btrim(coalesce(p_payload ->> 'choice',''))) =
       lower(btrim(coalesce(v_secret ->> 'correct_option','')));
 
-    p_payload := p_payload || jsonb_build_object('is_correct', v_correct);
+    p_payload := p_payload || jsonb_build_object('is_correct',v_correct);
   end if;
 
   if p_entry_key = 'judge-vote' then

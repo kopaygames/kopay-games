@@ -1613,7 +1613,7 @@ BEGIN
   ) RETURNING id INTO v_draw_game;
 
   -- Timer is deliberately still running: HOST's explicit skip must work now.
-  PERFORM public.host_auto_select_artist_word(v_draw_game,1);
+  PERFORM public.host_auto_select_artist_word(v_draw_game,1,true);
   IF NOT EXISTS (
     SELECT 1 FROM public.game_entries
     WHERE match_game_id=v_draw_game AND round_no=1
@@ -1641,7 +1641,7 @@ BEGIN
     )
   ) RETURNING id INTO v_what_game;
 
-  PERFORM public.host_auto_select_hero_choice(v_what_game,1);
+  PERFORM public.host_auto_select_hero_choice(v_what_game,1,true);
   SELECT (payload ->> 'choice')::integer INTO v_choice
   FROM public.game_entries
   WHERE match_game_id=v_what_game AND round_no=1

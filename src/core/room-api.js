@@ -218,8 +218,7 @@ export function watchRoom(roomId, onChange, onStatus) {
     .on('postgres_changes', {
       event: '*',
       schema: 'public',
-      table: 'match_game_votes',
-      filter: 'match_id=eq.' + roomId
+      table: 'match_game_votes'
     }, onChange)
     .subscribe((status) => {
       if (onStatus) onStatus(status)

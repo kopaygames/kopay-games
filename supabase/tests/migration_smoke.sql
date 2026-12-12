@@ -127,6 +127,29 @@ BEGIN
     RAISE EXCEPTION 'Expected private game-data RLS policies were not created';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname='public'
+      AND tablename='game_entries'
+      AND policyname='players read own or revealed game entries'
+      AND coalesce(qual,'') LIKE '%is_own_player%'
+      AND coalesce(qual,'') LIKE '%is_revealed%'
+      AND coalesce(qual,'') LIKE '%drawing%'
+      AND coalesce(qual,'') LIKE '%host_user_id%'
+  ) THEN
+    RAISE EXCEPTION 'Game entries must be private until reveal and live drawings must be HOST-only';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname='public'
+      AND tablename='game_secrets'
+      AND policyname='only host reads game secrets'
+      AND coalesce(qual,'') LIKE '%host_user_id%'
+  ) THEN
+    RAISE EXCEPTION 'Private game secrets must be readable by HOST only';
+  END IF;
+
   IF strpos(
     pg_get_functiondef('public.host_finish_match_game(uuid,jsonb)'::regprocedure),
     'match_points'

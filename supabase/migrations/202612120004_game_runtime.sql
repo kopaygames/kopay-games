@@ -470,7 +470,7 @@ begin
   end if;
 
   if p_payload is null or jsonb_typeof(p_payload) <> 'object'
-     or octet_length(p_payload::text) > 50000 then
+     or octet_length(p_payload::text) > 250000 then
     raise exception 'Invalid or oversized game entry';
   end if;
 

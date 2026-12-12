@@ -120,8 +120,50 @@ as $$
   );
 $$;
 
+
 revoke all on function public.is_room_host(uuid) from public, anon;
 grant execute on function public.is_room_host(uuid) to authenticated;
+
+-- Host-controlled room options that are independent of timing settings.
+create or replace function public.host_set_room_game_options(
+  p_room_id uuid,
+  p_content_mode text,
+  p_game_options jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $
+declare
+  v_options jsonb := coalesce(p_game_options, '{}'::jsonb);
+  v_mode text := coalesce(p_content_mode, 'all');
+begin
+  if not public.is_room_host(p_room_id) or not exists (
+    select 1 from public.rooms where id = p_room_id and status = 'lobby'
+  ) then
+    raise exception 'Only the HOST can edit room options in the lobby';
+  end if;
+
+  if v_mode not in ('all','18plus') then
+    raise exception 'Unknown age content mode';
+  end if;
+
+  if jsonb_typeof(v_options) <> 'object'
+     or coalesce(v_options ->> 'draw_hints','false') not in ('true','false') then
+    raise exception 'Invalid game options';
+  end if;
+
+  update public.rooms
+  set settings = coalesce(settings, '{}'::jsonb) || jsonb_build_object(
+    'content_mode', v_mode,
+    'game_options', v_options
+  )
+  where id = p_room_id;
+
+  return jsonb_build_object('content_mode', v_mode, 'game_options', v_options);
+end;
+$;
 
 -- Start the currently selected match game. The HOST remains a non-player.
 create or replace function public.host_start_match_game(p_match_id uuid)
@@ -414,8 +456,11 @@ begin
       or (p_entry_key = 'judge-vote' and v_phase = 'vote' and v_player_id = v_judge_id)
     ))
     or (v_game_key = 'draw-guess' and (
-      (p_entry_key in ('secret-word','drawing') and v_phase = 'drawing-guessing' and v_player_id = v_artist_id)
-      or (p_entry_key = 'guess' and v_phase = 'drawing-guessing' and v_player_id <> v_artist_id)
+      (
+        (p_entry_key = 'secret-word' and v_phase = 'word-selection' and v_player_id = v_artist_id)
+        or (p_entry_key = 'drawing' and v_phase = 'drawing-guessing' and v_player_id = v_artist_id)
+        or (p_entry_key = 'guess' and v_phase = 'drawing-guessing' and v_player_id <> v_artist_id)
+      )
     ))
     or (v_game_key = 'bluff-master' and (
       (p_entry_key in ('private-role','story') and v_phase = 'story' and v_player_id = v_storyteller_id)
@@ -533,6 +578,23 @@ begin
       updated_at = excluded.updated_at
     returning id into v_entry_id;
 
+    if v_correct then
+      update public.match_games
+      set public_state = jsonb_set(
+        public_state,
+        '{correct_guess_count}',
+        to_jsonb((
+          select count(*) from public.game_entries
+          where match_game_id = p_match_game_id
+            and round_no = p_round_no
+            and entry_key = 'guess'
+            and coalesce((payload ->> 'is_correct')::boolean, false)
+        )),
+        true
+      )
+      where id = p_match_game_id;
+    end if;
+
     return jsonb_build_object(
       'entry_id', v_entry_id,
       'is_correct', v_correct,
@@ -570,7 +632,7 @@ begin
   end if;
 
   if p_entry_key = 'ballot' then
-    if p_payload ->> 'choice' not in ('truth','bluff') then
+    if coalesce(p_payload ->> 'choice','') not in ('truth','bluff') then
       raise exception 'Choose truth or bluff';
     end if;
   end if;
@@ -587,13 +649,45 @@ begin
     updated_at = excluded.updated_at
   returning id into v_entry_id;
 
+  -- Update only non-secret counters/flags used by the shared host UI.
+  if p_entry_key = 'category-choice' then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object(
+      'category', p_payload ->> 'category',
+      'category_choice_submitted', true
+    )
+    where id = p_match_game_id;
+  elsif p_entry_key = 'secret-word' then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object('word_ready', true)
+    where id = p_match_game_id;
+  elsif p_entry_key = 'hero-choice' then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object('hero_choice_submitted', true)
+    where id = p_match_game_id;
+  elsif p_entry_key = 'answer' then
+    update public.match_games
+    set public_state = jsonb_set(
+      public_state,
+      '{answer_count}',
+      to_jsonb((
+        select count(*) from public.game_entries
+        where match_game_id = p_match_game_id
+          and round_no = p_round_no
+          and entry_key = 'answer'
+      )),
+      true
+    )
+    where id = p_match_game_id;
+  end if;
+
   return jsonb_build_object(
     'entry_id', v_entry_id,
     'received_at', v_now,
     'is_correct', v_correct
   );
 end;
-$$;
+$;
 
 -- Store a quiz answer key in a host-only table; players cannot query it.
 create or replace function public.host_set_game_secret(
@@ -944,6 +1038,7 @@ begin
 end;
 $$;
 
+revoke all on function public.host_set_room_game_options(uuid, text, jsonb) from public, anon;
 revoke all on function public.host_start_match_game(uuid) from public, anon;
 revoke all on function public.host_set_game_phase(uuid, text, integer, jsonb, text) from public, anon;
 revoke all on function public.host_pause_match_game(uuid, boolean) from public, anon;
@@ -954,6 +1049,7 @@ revoke all on function public.host_reveal_game_round(uuid, integer) from public,
 revoke all on function public.host_finish_match_game(uuid, jsonb) from public, anon;
 revoke all on function public.host_advance_match_game(uuid) from public, anon;
 
+grant execute on function public.host_set_room_game_options(uuid, text, jsonb) to authenticated;
 grant execute on function public.host_start_match_game(uuid) to authenticated;
 grant execute on function public.host_set_game_phase(uuid, text, integer, jsonb, text) to authenticated;
 grant execute on function public.host_pause_match_game(uuid, boolean) to authenticated;

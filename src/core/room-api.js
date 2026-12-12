@@ -47,7 +47,7 @@ export async function getRoomSnapshot(roomId, playerId, isHost = false) {
 
   const playersResult = await supabase
     .from('players')
-    .select('id, user_id, nickname, avatar_id, is_ready, is_connected, total_score, joined_at')
+    .select('id, user_id, nickname, avatar_id, is_ready, is_connected, age_confirmed, total_score, joined_at')
     .eq('room_id', roomId)
     .order('joined_at', { ascending: true })
 
@@ -161,6 +161,15 @@ export async function getRoomSnapshot(roomId, playerId, isHost = false) {
     drawWordOptions,
     funnyVoteCards
   }
+}
+
+export async function confirmRoomAge(roomId) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('confirm_room_age', {
+    p_room_id: roomId
+  })
+  if (error) throw error
+  return data
 }
 
 export async function setPlayerReady(roomId, isReady) {

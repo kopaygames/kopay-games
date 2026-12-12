@@ -103,8 +103,8 @@ BEGIN
   END IF;
 
   IF position(
-    'case when p_entry_key = ''guess'' then v_correct else null end',
-    pg_get_functiondef('public.submit_game_entry(uuid,integer,text,jsonb)'::regprocedure)
+    'case when p_entry_key = ''guess'' then v_correct else null end'
+    IN pg_get_functiondef('public.submit_game_entry(uuid,integer,text,jsonb)'::regprocedure)
   ) = 0 THEN
     RAISE EXCEPTION 'Player submit RPC leaks quiz correctness before reveal';
   END IF;

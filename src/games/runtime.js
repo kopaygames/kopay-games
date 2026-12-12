@@ -774,11 +774,27 @@ function calculateRound(snapshot, revealedEntries) {
       .filter((entry) => entry.round_no === round && entry.entry_key === 'reaction-result' && !entry.payload.false_start && Number(entry.payload.reaction_ms) >= 0)
       .sort((a,b) => Number(a.payload.reaction_ms) - Number(b.payload.reaction_ms))
     const awards = [3,2,1]
-    reactions.forEach((entry,index) => { result[entry.player_id] = awards[index] || 0 })
+    let place = 0
+    let previousMs = null
+    reactions.forEach((entry) => {
+      const reactionMs = Number(entry.payload.reaction_ms)
+      if (previousMs === null || reactionMs !== previousMs) {
+        place += 1
+        previousMs = reactionMs
+      }
+      result[entry.player_id] = awards[place - 1] || 0
+    })
     title = 'Испытание завершено'
-    description = reactions.map((entry,index) => {
+    let displayPlace = 0
+    let displayPreviousMs = null
+    description = reactions.map((entry) => {
+      const reactionMs = Number(entry.payload.reaction_ms)
+      if (displayPreviousMs === null || reactionMs !== displayPreviousMs) {
+        displayPlace += 1
+        displayPreviousMs = reactionMs
+      }
       const player = snapshot.players.find((item) => item.id === entry.player_id)
-      return (index+1) + '. ' + (player ? player.nickname : 'Игрок') + ' — ' + entry.payload.reaction_ms + ' мс'
+      return displayPlace + '. ' + (player ? player.nickname : 'Игрок') + ' — ' + reactionMs + ' мс'
     }).join(' · ')
   }
   return { scores: result, title, description, answer }

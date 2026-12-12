@@ -84,7 +84,27 @@ export const QUIZ_QUESTIONS = [
   { id:'QZ-023', category:'space', difficulty:'medium', question_type:'true-false', question:'Венера вращается вокруг своей оси в направлении, противоположном большинству планет?', options:['Правда','Ложь'] },
   { id:'QZ-024', category:'nature', difficulty:'easy', question_type:'visual', visual_prompt:'🐝  +  🌼  +  🌼', question:'Расшифруй визуальную загадку: что здесь происходит?', options:['Пчела собирает нектар','Пчела строит улей','Начинается дождь','Цветы закрываются на ночь'] },
   { id:'QZ-025', category:'science', difficulty:'easy', question_type:'visual', visual_prompt:'💧  +  🧊  +  ☀️', question:'Какой процесс зашифрован?', options:['Испарение','Замерзание','Таяние льда','Конденсация'] },
-  { id:'QZ-026', category:'logic', difficulty:'easy', question_type:'visual', visual_prompt:'🔴  🔴  🔵  🔴  🔴  🔵  ?', question:'Какой цвет должен идти следующим в повторяющейся последовательности?', options:['Красный','Синий','Жёлтый','Зелёный'] }
+  { id:'QZ-026', category:'logic', difficulty:'easy', question_type:'visual', visual_prompt:'🔴  🔴  🔵  🔴  🔴  🔵  ?', question:'Какой цвет должен идти следующим в повторяющейся последовательности?', options:['Красный','Синий','Жёлтый','Зелёный'] },
+  { id:'QZ-027', category:'nature', difficulty:'easy', question:'Какое животное является самым крупным наземным млекопитающим?', options:['Белый медведь','Жираф','Африканский слон','Носорог'] },
+  { id:'QZ-028', category:'math', difficulty:'easy', question:'Чему равен квадратный корень из 144?', options:['10','12','14','16'] },
+  { id:'QZ-029', category:'geography', difficulty:'easy', question:'На флаге какой страны изображён кленовый лист?', options:['Канада','Австрия','Швейцария','Ирландия'] },
+  { id:'QZ-030', category:'science', difficulty:'medium', question:'В каком слое атмосферы находится основная часть озонового слоя?', options:['Тропосфера','Мезосфера','Стратосфера','Термосфера'] },
+  { id:'QZ-031', category:'biology', difficulty:'medium', question:'Какой витамин организм может вырабатывать в коже под действием солнечного света?', options:['Витамин C','Витамин B12','Витамин K','Витамин D'] },
+  { id:'QZ-032', category:'geography', difficulty:'easy', question:'Какая река протекает через Париж?', options:['Темза','Сена','Рейн','Дунай'] },
+  { id:'QZ-033', category:'nature', difficulty:'medium', question:'Кто из перечисленных животных относится к яйцекладущим млекопитающим?', options:['Выдра','Утконос','Кролик','Летучая мышь'] },
+  { id:'QZ-034', category:'science', difficulty:'easy', question:'Как записывается химическая формула воды?', options:['H₂O','CO₂','O₂','NaCl'] },
+  { id:'QZ-035', category:'geography', difficulty:'easy', question:'Какой город является столицей Японии?', options:['Киото','Осака','Токио','Нагоя'] },
+  { id:'QZ-036', category:'sport', difficulty:'easy', question:'Сколько игроков одной футбольной команды обычно находится на поле в начале матча?', options:['9','11','12','7'] },
+  { id:'QZ-037', category:'space', difficulty:'easy', question:'Какая планета является самой большой в Солнечной системе?', options:['Юпитер','Сатурн','Нептун','Земля'] },
+  { id:'QZ-038', category:'space', difficulty:'easy', question:'Как называется естественный спутник Земли?', options:['Фобос','Европа','Луна','Титан'] },
+  { id:'QZ-039', category:'math', difficulty:'easy', question:'Чему равна сумма внутренних углов треугольника на плоскости?', options:['90°','120°','270°','180°'] },
+  { id:'QZ-040', category:'space', difficulty:'easy', question:'Какая планета особенно известна своей яркой системой колец?', options:['Марс','Сатурн','Венера','Меркурий'] },
+  { id:'QZ-041', category:'space', difficulty:'medium', question_type:'true-false', question:'У Луны нет плотной атмосферы, похожей на земную?', options:['Правда','Ложь'] },
+  { id:'QZ-042', category:'science', difficulty:'medium', question_type:'true-false', question:'Натуральное молоко белое главным образом из-за растворённого в нём сахара?', options:['Правда','Ложь'] },
+  { id:'QZ-043', category:'biology', difficulty:'medium', question_type:'true-false', question:'Все млекопитающие обязательно рождают живых детёнышей?', options:['Правда','Ложь'] },
+  { id:'QZ-044', category:'nature', difficulty:'easy', question_type:'visual', visual_prompt:'🌞  +  🌧️  +  🌈', question:'Какое природное явление зашифровано?', options:['Северное сияние','Затмение','Радуга после дождя','Снегопад'] },
+  { id:'QZ-045', category:'logic', difficulty:'easy', question_type:'visual', visual_prompt:'🔵  🟢  🔵  🟢  ?', question:'Какой цвет продолжит чередование?', options:['Синий','Зелёный','Красный','Жёлтый'] },
+  { id:'QZ-046', category:'food', difficulty:'easy', question_type:'visual', visual_prompt:'🍞  +  🧀  +  🔥', question:'Какое блюдо можно приготовить из этих ингредиентов?', options:['Фруктовый салат','Горячий бутерброд с сыром','Мороженое','Овсяная каша'] }
 ]
 
 export const WHAT_SCENARIOS = [

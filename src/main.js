@@ -241,7 +241,31 @@ function startRoomServices() {
   if (heartbeatTimer) window.clearInterval(heartbeatTimer)
   if (clockTimer) window.clearInterval(clockTimer)
 
-  stopWatchingRoom = watchRoom(roomSession.roomId, async function () {
+  stopWatchingRoom = watchRoom(roomSession.roomId, async function (event) {
+    // During drawing, HOST and guessers do not need to re-render the artist's
+    // canvas for every stroke/guess/heartbeat. Phase or pause changes still pass.
+    const activeGame = roomSnapshot && roomSnapshot.currentGame
+    const drawingArtist = roomSession && roomSession.role === 'player' &&
+      activeGame && activeGame.game_key === 'draw-guess' &&
+      activeGame.phase_key === 'drawing-guessing' &&
+      activeGame.public_state?.artist_player_id === roomSession.playerId
+
+    if (drawingArtist && event) {
+      if (event.table === 'game_entries') return
+      if (event.table === 'players') return
+      if (
+        event.table === 'rooms' &&
+        event.new?.status === roomSnapshot.room.status &&
+        JSON.stringify(event.new?.settings || {}) === JSON.stringify(roomSnapshot.room.settings || {})
+      ) return
+      if (
+        event.table === 'match_games' &&
+        event.new?.phase_key === activeGame.phase_key &&
+        event.new?.status === activeGame.status &&
+        (event.new?.phase_paused_at || null) === (activeGame.phase_paused_at || null)
+      ) return
+    }
+
     try {
       await refreshRoom()
       renderRoom()

@@ -846,21 +846,8 @@ BEGIN
   END IF;
 
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
-  UPDATE public.match_games
-  SET phase_started_at=clock_timestamp(),phase_duration_seconds=15
-  WHERE id=v_game;
-  v_denied := false;
-  BEGIN
-    PERFORM public.host_auto_select_artist_word(v_game,1);
-  EXCEPTION WHEN raise_exception THEN
-    v_denied := true;
-  END;
-  IF NOT v_denied THEN
-    RAISE EXCEPTION 'Drawing timeout fallback was allowed before the phase timer ended';
-  END IF;
-  UPDATE public.match_games
-  SET phase_started_at=clock_timestamp()-interval '30 seconds'
-  WHERE id=v_game;
+  -- HOST can skip word selection immediately; the automatic timeout uses
+  -- the same fallback after the shared phase clock expires.
   v_result := public.host_auto_select_artist_word(v_game,1);
   SELECT payload INTO v_word FROM public.game_entries
   WHERE match_game_id=v_game AND round_no=1 AND player_id=v_artist AND entry_key='secret-word';

@@ -614,7 +614,7 @@ begin
   -- the canvas limits by sending a hand-crafted oversized payload.
   if p_entry_key = 'drawing' then
     v_strokes := p_payload -> 'strokes';
-    if jsonb_typeof(v_strokes) <> 'array' then
+    if coalesce(jsonb_typeof(v_strokes),'') <> 'array' then
       raise exception 'Drawing strokes must be an array';
     end if;
     if jsonb_array_length(v_strokes) > 60 then
@@ -624,9 +624,9 @@ begin
     if jsonb_array_length(v_strokes) > 0 then
       for v_stroke_index in 0..jsonb_array_length(v_strokes)-1 loop
         v_stroke := v_strokes -> v_stroke_index;
-        if jsonb_typeof(v_stroke) <> 'object'
-           or jsonb_typeof(v_stroke -> 'color') <> 'string'
-           or jsonb_typeof(v_stroke -> 'width') <> 'number' then
+        if coalesce(jsonb_typeof(v_stroke),'') <> 'object'
+           or coalesce(jsonb_typeof(v_stroke -> 'color'),'') <> 'string'
+           or coalesce(jsonb_typeof(v_stroke -> 'width'),'') <> 'number' then
           raise exception 'Invalid drawing stroke';
         end if;
 
@@ -643,7 +643,7 @@ begin
         end if;
 
         v_points := v_stroke -> 'points';
-        if jsonb_typeof(v_points) <> 'array'
+        if coalesce(jsonb_typeof(v_points),'') <> 'array'
            or jsonb_array_length(v_points) not between 1 and 64 then
           raise exception 'A drawing stroke must contain between 1 and 64 points';
         end if;
@@ -655,9 +655,9 @@ begin
 
         for v_point_index in 0..jsonb_array_length(v_points)-1 loop
           v_point := v_points -> v_point_index;
-          if jsonb_typeof(v_point) <> 'object'
-             or jsonb_typeof(v_point -> 'x') <> 'number'
-             or jsonb_typeof(v_point -> 'y') <> 'number' then
+          if coalesce(jsonb_typeof(v_point),'') <> 'object'
+             or coalesce(jsonb_typeof(v_point -> 'x'),'') <> 'number'
+             or coalesce(jsonb_typeof(v_point -> 'y'),'') <> 'number' then
             raise exception 'Drawing points must contain numeric coordinates';
           end if;
 

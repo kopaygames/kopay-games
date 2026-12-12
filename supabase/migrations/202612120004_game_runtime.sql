@@ -1195,8 +1195,7 @@ begin
     update public.game_entries set card_token = v_token where id = v_entry.id;
     v_cards := v_cards || jsonb_build_array(jsonb_build_object(
       'token', v_token,
-      'text', v_entry.answer_text,
-      'kind', 'player'
+      'text', v_entry.answer_text
     ));
   end loop;
 
@@ -1205,8 +1204,7 @@ begin
     v_decoy := v_decoys[1 + floor(random() * array_length(v_decoys,1))::integer];
     v_cards := v_cards || jsonb_build_array(jsonb_build_object(
       'token', gen_random_uuid(),
-      'text', v_decoy,
-      'kind', 'decoy'
+      'text', v_decoy
     ));
   end loop;
 

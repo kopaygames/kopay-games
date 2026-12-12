@@ -322,7 +322,7 @@ function updateVisibleClock() {
         const token = [currentGame.id,currentGame.phase_key,roundNo].join(':')
         if (autoPhaseTransitionToken !== token) {
           autoPhaseTransitionToken = token
-          runHostGameAction('skip-stage', roomSnapshot, roomSession, async function () {
+          runHostGameAction('timeout-stage', roomSnapshot, roomSession, async function () {
             await refreshRoom()
             renderRoom()
             return roomSnapshot

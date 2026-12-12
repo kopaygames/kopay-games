@@ -870,7 +870,7 @@ begin
   end if;
 
   if p_entry_key = 'quiz-answer' then
-    if coalesce(p_payload ->> 'choice','') !~ '^[0-3]
+    if coalesce(p_payload ->> 'choice','') not in ('0','1','2','3') then
 
   if p_entry_key = 'judge-vote' then
     select payload -> 'cards' into v_secret

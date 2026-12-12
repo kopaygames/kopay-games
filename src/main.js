@@ -272,7 +272,8 @@ function startRoomServices() {
         event.new?.phase_key === activeGame.phase_key &&
         event.new?.status === activeGame.status &&
         (event.new?.phase_paused_at || null) === (activeGame.phase_paused_at || null) &&
-        JSON.stringify(event.new?.public_state || {}) === JSON.stringify(activeGame.public_state || {})
+        (event.new?.public_state?.hint_shown || false) === (activeGame.public_state?.hint_shown || false) &&
+        (event.new?.public_state?.hint_text || null) === (activeGame.public_state?.hint_text || null)
       ) return
     }
 

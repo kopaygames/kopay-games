@@ -450,11 +450,22 @@ BEGIN
     )
   ) RETURNING id INTO v_game;
 
-  -- HOST can intentionally skip a player-choice phase; the same secure
-  -- server-side fallback is also used automatically when the timer expires.
+  -- The default automatic path must wait for the timer, while an explicit
+  -- HOST skip may opt in to an early random choice.
   UPDATE public.match_games
   SET phase_started_at=clock_timestamp(),
       phase_duration_seconds=30
+  WHERE id=v_game;
+  BEGIN
+    PERFORM public.host_auto_select_hero_choice(v_game,1);
+  EXCEPTION WHEN raise_exception THEN
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'Hero timeout fallback was allowed before the phase timer ended';
+  END IF;
+  UPDATE public.match_games
+  SET phase_started_at=clock_timestamp()-interval '30 seconds'
   WHERE id=v_game;
   v_result := public.host_auto_select_hero_choice(v_game,1);
   SELECT payload INTO v_entry FROM public.game_entries
@@ -824,8 +835,10 @@ BEGIN
   VALUES(v_room,v_other_user,'Guesser') RETURNING id INTO v_other;
   INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
   VALUES(v_room,'in_progress',ARRAY['draw-guess'],1) RETURNING id INTO v_match;
-  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
-  VALUES(v_match,'draw-guess',1,'active','word-selection',
+  INSERT INTO public.match_games(
+    match_id,game_key,position,status,phase_key,phase_started_at,phase_duration_seconds,public_state
+  )
+  VALUES(v_match,'draw-guess',1,'active','word-selection',clock_timestamp(),30,
     jsonb_build_object('round_no',1,'artist_player_id',v_artist,'difficulty','easy')
   ) RETURNING id INTO v_game;
 
@@ -847,8 +860,18 @@ BEGIN
   END IF;
 
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
-  -- HOST can skip word selection immediately; the automatic timeout uses
-  -- the same fallback after the shared phase clock expires.
+  v_denied := false;
+  BEGIN
+    PERFORM public.host_auto_select_artist_word(v_game,1);
+  EXCEPTION WHEN raise_exception THEN
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'Drawing timeout fallback was allowed before the phase timer ended';
+  END IF;
+  UPDATE public.match_games
+  SET phase_started_at=clock_timestamp()-interval '30 seconds'
+  WHERE id=v_game;
   v_result := public.host_auto_select_artist_word(v_game,1);
   SELECT payload INTO v_word FROM public.game_entries
   WHERE match_game_id=v_game AND round_no=1 AND player_id=v_artist AND entry_key='secret-word';

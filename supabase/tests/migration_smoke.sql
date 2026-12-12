@@ -48,6 +48,10 @@ BEGIN
     RAISE EXCEPTION 'One or more private game content banks are missing';
   END IF;
 
+  IF (SELECT count(*) FROM public.quiz_answer_bank) < 46 THEN
+    RAISE EXCEPTION 'Quiz answer bank must contain at least 46 private answer keys';
+  END IF;
+
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.adult_funny_prompts'::regclass)
      OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.adult_what_scenarios'::regclass) THEN
     RAISE EXCEPTION 'RLS is not enabled on adult content banks';

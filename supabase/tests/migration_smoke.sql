@@ -719,3 +719,69 @@ BEGIN
   END IF;
 END;
 $funny_flow$;
+
+-- Drawing prompts are visible only to the artist; timeout selection remains private.
+DO $draw_word_smoke$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_artist_user uuid := gen_random_uuid();
+  v_other_user uuid := gen_random_uuid();
+  v_artist uuid;
+  v_other uuid;
+  v_room uuid;
+  v_match uuid;
+  v_game uuid;
+  v_options jsonb;
+  v_result jsonb;
+  v_word jsonb;
+  v_public jsonb;
+  v_denied boolean := false;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_artist_user),(v_other_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('980001',v_host,'in_match',2) RETURNING id INTO v_room;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_artist_user,'Artist') RETURNING id INTO v_artist;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_other_user,'Guesser') RETURNING id INTO v_other;
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['draw-guess'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'draw-guess',1,'active','word-selection',
+    jsonb_build_object('round_no',1,'artist_player_id',v_artist,'difficulty','easy')
+  ) RETURNING id INTO v_game;
+
+  PERFORM public.host_prepare_draw_word_options(v_game,1,'easy');
+  PERFORM set_config('request.jwt.claim.sub',v_other_user::text,false);
+  BEGIN
+    PERFORM public.get_artist_draw_word_options(v_game);
+  EXCEPTION WHEN raise_exception THEN
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'A non-artist player was allowed to read secret drawing word options';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_artist_user::text,false);
+  v_options := public.get_artist_draw_word_options(v_game);
+  IF jsonb_array_length(v_options) <> 3 THEN
+    RAISE EXCEPTION 'Artist did not receive exactly three drawing prompts';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  v_result := public.host_auto_select_artist_word(v_game,1);
+  SELECT payload INTO v_word FROM public.game_entries
+  WHERE match_game_id=v_game AND round_no=1 AND player_id=v_artist AND entry_key='secret-word';
+  SELECT public_state INTO v_public FROM public.match_games WHERE id=v_game;
+  IF NOT coalesce((v_result ->> 'selected')::boolean,false)
+     OR NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements(v_options) AS option
+       WHERE option ->> 'id'=v_word ->> 'word_id'
+     )
+     OR v_public ? 'answer' OR v_public ? 'word_id' THEN
+    RAISE EXCEPTION 'Drawing timeout fallback failed or exposed the secret word';
+  END IF;
+END;
+$draw_word_smoke$;

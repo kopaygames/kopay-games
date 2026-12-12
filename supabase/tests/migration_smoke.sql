@@ -13,8 +13,25 @@ BEGIN
 
   IF to_regclass('public.draw_word_bank') IS NULL
      OR to_regclass('public.bluff_fact_bank') IS NULL
-     OR to_regclass('public.quiz_answer_bank') IS NULL THEN
+     OR to_regclass('public.quiz_answer_bank') IS NULL
+     OR to_regclass('public.adult_funny_prompts') IS NULL
+     OR to_regclass('public.adult_what_scenarios') IS NULL THEN
     RAISE EXCEPTION 'One or more private game content banks are missing';
+  END IF;
+
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.adult_funny_prompts'::regclass)
+     OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.adult_what_scenarios'::regclass) THEN
+    RAISE EXCEPTION 'RLS is not enabled on adult content banks';
+  END IF;
+
+  IF has_table_privilege('authenticated','public.adult_funny_prompts','SELECT')
+     OR has_table_privilege('authenticated','public.adult_what_scenarios','SELECT') THEN
+    RAISE EXCEPTION 'Authenticated clients can directly read private 18+ prompt banks';
+  END IF;
+
+  IF (SELECT count(*) FROM public.adult_funny_prompts) <> 4
+     OR (SELECT count(*) FROM public.adult_what_scenarios) <> 1 THEN
+    RAISE EXCEPTION '18+ content bank seed counts are incorrect';
   END IF;
 
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.game_entries'::regclass) THEN
@@ -41,7 +58,9 @@ BEGIN
     'host_prepare_bluff_fact',
     'host_reveal_bluff_story',
     'host_prepare_quiz_secret',
-    'host_show_draw_hint'
+    'host_show_draw_hint',
+    'host_pick_adult_funny_prompt',
+    'host_pick_adult_what_scenario'
   ]
   LOOP
     IF NOT EXISTS (
@@ -74,7 +93,9 @@ SELECT
   'KOPAY GAMES migration smoke test passed' AS result,
   (SELECT count(*) FROM draw_word_bank) AS draw_words,
   (SELECT count(*) FROM bluff_fact_bank) AS bluff_facts,
-  (SELECT count(*) FROM quiz_answer_bank) AS quiz_answers;
+  (SELECT count(*) FROM quiz_answer_bank) AS quiz_answers,
+  (SELECT count(*) FROM adult_funny_prompts) AS adult_funny_prompts,
+  (SELECT count(*) FROM adult_what_scenarios) AS adult_what_scenarios;
 
 
 -- Integration smoke: score one minimal round in each mini-game. The host is
@@ -194,5 +215,85 @@ BEGIN
       RAISE EXCEPTION 'HOST was incorrectly included in % game results',v_game.game_key;
     END IF;
   END LOOP;
+END;
+$$;
+
+
+-- Adult content can only be picked for an 18+ room. The HOST receives the
+-- active prompt, but its decoy answer bank stays in game_secrets until use.
+DO $$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_p1_user uuid := gen_random_uuid();
+  v_p2_user uuid := gen_random_uuid();
+  v_p1 uuid;
+  v_p2 uuid;
+  v_room uuid;
+  v_match uuid;
+  v_game uuid;
+  v_adult jsonb;
+  v_cards jsonb;
+  v_denied boolean := false;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_p1_user),(v_p2_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  INSERT INTO public.rooms(code,host_user_id,status,max_players,settings)
+  VALUES('930001',v_host,'in_match',2,'{"content_mode":"18plus"}'::jsonb)
+  RETURNING id INTO v_room;
+
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p1_user,'Player One') RETURNING id INTO v_p1;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p2_user,'Player Two') RETURNING id INTO v_p2;
+
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['funny-answers'],1) RETURNING id INTO v_match;
+
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'funny-answers',1,'active','category-selection','{"round_no":1,"category":"relationships","judge_player_id":"00000000-0000-0000-0000-000000000001"}'::jsonb)
+  RETURNING id INTO v_game;
+
+  v_adult := public.host_pick_adult_funny_prompt(v_game,1,'relationships',ARRAY[]::text[]);
+  IF NOT coalesce((v_adult ->> 'id') LIKE 'FA-%',false) OR v_adult ? 'decoys' THEN
+    RAISE EXCEPTION 'HOST adult prompt selection did not keep decoys private: %',v_adult;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.game_secrets
+    WHERE match_game_id=v_game AND round_no=1 AND secret_key='funny-prompt'
+      AND jsonb_array_length(payload -> 'decoys')=4
+  ) THEN
+    RAISE EXCEPTION 'Adult decoys were not written to the private game secret';
+  END IF;
+
+  INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+  VALUES(v_game,1,v_p1,'answer','{"text":"Невинный семейный ответ"}'::jsonb);
+
+  v_cards := public.host_prepare_funny_cards(v_game,1,ARRAY[]::text[]);
+  IF (v_cards ->> 'card_count')::integer <> 2 THEN
+    RAISE EXCEPTION 'HOST did not use private adult decoys to prepare the answer cards';
+  END IF;
+
+  INSERT INTO public.rooms(code,host_user_id,status,max_players,settings)
+  VALUES('930002',v_host,'in_match',2,'{"content_mode":"all"}'::jsonb)
+  RETURNING id INTO v_room;
+
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['funny-answers'],1) RETURNING id INTO v_match;
+
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'funny-answers',1,'active','category-selection','{"round_no":1,"category":"relationships"}'::jsonb)
+  RETURNING id INTO v_game;
+
+  BEGIN
+    PERFORM public.host_pick_adult_funny_prompt(v_game,1,'relationships',ARRAY[]::text[]);
+  EXCEPTION WHEN raise_exception THEN
+    v_denied := true;
+  END;
+
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'Family rooms must not be able to request adult prompts';
+  END IF;
 END;
 $$;

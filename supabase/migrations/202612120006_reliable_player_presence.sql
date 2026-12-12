@@ -12,6 +12,19 @@ as $$
 declare
   v_updated boolean := false;
 begin
+  -- Authorize the caller before touching presence for any other participant.
+  if not exists (
+    select 1
+    from public.rooms
+    where id = p_room_id and host_user_id = auth.uid()
+  ) and not exists (
+    select 1
+    from public.players
+    where room_id = p_room_id and user_id = auth.uid()
+  ) then
+    raise exception 'You are not connected to this room';
+  end if;
+
   -- A heartbeat from either the HOST or an active player also expires players
   -- whose last heartbeat is older than 90 seconds.
   update public.players

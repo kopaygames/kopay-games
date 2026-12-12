@@ -528,6 +528,13 @@ export function renderGamePlayer(snapshot, session) {
   const me = mePlayer(snapshot, session)
   if (!game) return '<section class="game-shell"><div class="game-player-wait"><h2>Ожидаем игру на большом экране</h2></div></section>'
   const def = getGameDefinition(game.game_key)
+  if (game.phase_paused_at) {
+    return '<section class="game-shell ' + h(def.theme) + ' game-player-shell">' +
+      themeHeader(def, snapshot) +
+      '<div class="game-player-scene"><div class="game-player-wait"><span>HOST PAUSE</span><h2>Пауза</h2><p>Ведущий временно остановил раунд. Таймер заморожен. Можно перевести дух.</p></div></div>' +
+      '<div class="game-player-mascot"><strong>' + h(def.mascot.name) + ':</strong> ' + h(def.mascot.line) + '</div>' +
+      '<div class="game-player-footer">ОЖИДАЕМ ПРОДОЛЖЕНИЯ ОТ HOST</div></section>'
+  }
   if (game.status === 'waiting') {
     return '<section class="game-shell ' + h(def.theme) + '"><div class="game-player-wait"><h2>' + h(def.title) + '</h2><p>HOST скоро запустит эту игру. Приготовься!</p></div></section>'
   }
@@ -1039,12 +1046,31 @@ function bindCanvas(root, context) {
   const canvas = root.querySelector('.artist-drawing-canvas')
   if (!canvas) return
   const round = currentRound(context.snapshot)
+  const gameId = context.snapshot.currentGame.id
+  const draftKey = 'kg-drawing-draft:' + gameId + ':' + round
   const saved = entryFor(context.snapshot, round, context.session.playerId, 'drawing')
   let strokes = saved && Array.isArray(saved.payload.strokes) ? saved.payload.strokes.slice() : []
   let activeStroke = null
   let color = '#292B2A'
   let size = 7
   let saveQueue = Promise.resolve()
+
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(draftKey) || 'null')
+    if (draft && Array.isArray(draft.strokes)) strokes = draft.strokes
+  } catch (error) {
+    // Ignore a malformed local draft and use the server-saved drawing.
+  }
+
+  const storeDraft = () => {
+    const draftStrokes = strokes.slice()
+    if (activeStroke) draftStrokes.push(activeStroke)
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify({ strokes:draftStrokes }))
+    } catch (error) {
+      // The server still stores every completed stroke if storage is unavailable.
+    }
+  }
   const maxStrokes = 60
   const maxPoints = 64
   const ctx = canvas.getContext('2d')
@@ -1104,9 +1130,17 @@ function bindCanvas(root, context) {
       width:stroke.width,
       points:stroke.points.map((point) => ({x:point.x,y:point.y}))
     }))
+    const draftValue = JSON.stringify({ strokes:payloadStrokes })
+    try {
+      sessionStorage.setItem(draftKey,draftValue)
+    } catch (error) {}
     saveQueue = saveQueue.catch(() => {}).then(async () => {
-      await submitGameEntry(context.snapshot.currentGame.id,round,'drawing',{strokes:payloadStrokes})
-      if (context.onRefresh) await context.onRefresh()
+      await submitGameEntry(gameId,round,'drawing',{strokes:payloadStrokes})
+      // Do not re-render the artist after every stroke. Realtime updates the
+      // HOST screen; the local canvas remains stable while the artist draws.
+      if (sessionStorage.getItem(draftKey) === draftValue) {
+        sessionStorage.removeItem(draftKey)
+      }
     }).catch((error) => {
       if (context.onToast) context.onToast(error.message || 'Не удалось сохранить рисунок.','error')
     })
@@ -1132,11 +1166,13 @@ function bindCanvas(root, context) {
     }
     canvas.setPointerCapture(event.pointerId)
     activeStroke = { color, width:size, points:[position(event)] }
+    storeDraft()
     paint()
   })
   canvas.addEventListener('pointermove',(event) => {
     if (!activeStroke) return
     addPoint(position(event))
+    storeDraft()
     paint()
   })
   canvas.addEventListener('pointerup',finishStroke)
@@ -1168,6 +1204,7 @@ function bindCanvas(root, context) {
     button.addEventListener('click',() => {
       if (button.getAttribute('data-draw-action') === 'undo') strokes.pop()
       else strokes = []
+      storeDraft()
       paint()
       void persist()
     })

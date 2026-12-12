@@ -1327,6 +1327,10 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
   PERFORM public.submit_game_entry(v_game,1,'prediction',jsonb_build_object('choice','2'));
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
+  IF (v_state ->> 'prediction_count')::integer <> 1 THEN
+    RAISE EXCEPTION 'HOST prediction progress count is incorrect';
+  END IF;
   PERFORM public.host_reveal_game_round(v_game,1);
   PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
   SELECT points INTO v_points FROM public.player_game_results
@@ -1366,6 +1370,10 @@ BEGIN
   PERFORM public.submit_game_entry(v_game,1,'reaction-result',
     jsonb_build_object('false_start',false,'reaction_ms',125));
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
+  IF (v_state ->> 'reaction_count')::integer <> 2 THEN
+    RAISE EXCEPTION 'HOST reaction progress count is incorrect';
+  END IF;
   PERFORM public.host_reveal_game_round(v_game,1);
   PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
   SELECT points INTO v_points FROM public.player_game_results

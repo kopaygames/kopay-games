@@ -427,11 +427,25 @@ function renderHostRoom() {
     stagePanel = '<section class="host-panel"><div class="eyebrow">LIVE VOTING</div><h2>ГОЛОСОВАНИЕ ИГРОКОВ</h2><p class="panel-description">Ты не голосуешь — только наблюдаешь за выбором игроков и управляешь переходом дальше.</p>' +
       renderVoteSummary() + '<button class="primary host-main-action" id="finalize-votes" ' + (votingFinished ? '' : 'disabled') + '>Подвести итоги и выбрать 5 игр <span>↗</span></button>' +
       '<div class="ready-hint">' + (votingFinished ? 'Все игроки проголосовали.' : 'Ожидаем голоса всех подключённых игроков.') + '</div></section>'
+  } else if (match && match.status === 'finished') {
+    const totals = (roomSnapshot.gameResults || []).reduce(function (acc, item) {
+      acc[item.player_id] = Number(acc[item.player_id] || 0) + Number(item.match_points || 0)
+      return acc
+    }, {})
+    const ranking = players.slice().sort(function (a,b) {
+      return Number(totals[b.id] || 0) - Number(totals[a.id] || 0)
+    })
+    stagePanel = '<section class="host-panel match-finished-panel"><div class="eyebrow">MATCH COMPLETE</div><h2>МАТЧ ЗАВЕРШЁН!</h2>' +
+      '<p class="panel-description">Все пять игр сыграны. Итоговый рейтинг участников по MATCH POINTS:</p>' +
+      '<div class="game-final-scores">' + ranking.map(function (player,index) {
+        return '<div class="game-score-row"><span class="game-score-rank">' + String(index+1).padStart(2,'0') +
+          '</span><strong>' + escapeHtml(player.nickname) + '</strong><b>' + Number(totals[player.id] || 0) + ' MP</b></div>'
+      }).join('') + '</div><div class="ready-hint">HOST не участвует в рейтинге игроков.</div></section>'
   } else if (match && match.status === 'in_progress' && roomSnapshot.currentGame) {
     stagePanel = renderGameHost(roomSnapshot)
-  } else if (match && (match.status === 'in_progress' || match.status === 'finished')) {
+  } else if (match && match.status === 'in_progress') {
     stagePanel = '<section class="host-panel"><div class="eyebrow">MATCH LINE-UP</div><h2>ПРОГРАММА МАТЧА</h2>' +
-      '<p class="panel-description">Игры выбраны. Ожидаем игровую сцену или подводим итоги матча.</p>' +
+      '<p class="panel-description">Игры выбраны. Ожидаем игровую сцену.</p>' +
       '<div class="selected-game-list">' + renderSelectedGames() + '</div></section>'
   } else {
     stagePanel = '<section class="host-panel host-waiting"><div class="eyebrow">HOST CONTROL ROOM</div><h2>ТЫ — ВЕДУЩИЙ</h2>' +

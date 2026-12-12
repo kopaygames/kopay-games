@@ -1395,7 +1395,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public, auth, pg_temp
-as $
+as $$
 declare
   v_room uuid;
   v_artist uuid;
@@ -1440,7 +1440,7 @@ begin
 
   return jsonb_build_object('selected',true);
 end;
-$;
+$$;
 
 create or replace function public.get_artist_draw_word_options(p_match_game_id uuid)
 returns jsonb

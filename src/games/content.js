@@ -100,7 +100,13 @@ export const QUIZ_QUESTIONS = [
   { id:'QZ-017', category:'space', difficulty:'easy', question:'Как называется галактика, в которой находится Солнечная система?', options:['Андромеда','Млечный Путь','Треугольник','Сомбреро'] },
   { id:'QZ-018', category:'art', difficulty:'medium', question:'Какой художник написал картину «Звёздная ночь»?', options:['Клод Моне','Винсент ван Гог','Сальвадор Дали','Пабло Пикассо'] },
   { id:'QZ-019', category:'science', difficulty:'hard', question:'Как называется единица измерения электрического сопротивления?', options:['Ватт','Ампер','Ом','Вольт'] },
-  { id:'QZ-020', category:'nature', difficulty:'hard', question:'Какой газ составляет наибольшую долю атмосферы Земли?', options:['Кислород','Углекислый газ','Азот','Аргон'] }
+  { id:'QZ-020', category:'nature', difficulty:'hard', question:'Какой газ составляет наибольшую долю атмосферы Земли?', options:['Кислород','Углекислый газ','Азот','Аргон'] },
+  { id:'QZ-021', category:'science', difficulty:'medium', question_type:'true-false', question:'Температура молнии может быть выше температуры поверхности Солнца?', options:['Правда','Ложь'] },
+  { id:'QZ-022', category:'biology', difficulty:'easy', question_type:'true-false', question:'Скелет акулы состоит из обычных костей?', options:['Правда','Ложь'] },
+  { id:'QZ-023', category:'space', difficulty:'medium', question_type:'true-false', question:'Венера вращается вокруг своей оси в направлении, противоположном большинству планет?', options:['Правда','Ложь'] },
+  { id:'QZ-024', category:'nature', difficulty:'easy', question_type:'visual', visual_prompt:'🐝  +  🌼  +  🌼', question:'Расшифруй визуальную загадку: что здесь происходит?', options:['Пчела собирает нектар','Пчела строит улей','Начинается дождь','Цветы закрываются на ночь'] },
+  { id:'QZ-025', category:'science', difficulty:'easy', question_type:'visual', visual_prompt:'💧  +  🧊  +  ☀️', question:'Какой процесс зашифрован?', options:['Испарение','Замерзание','Таяние льда','Конденсация'] },
+  { id:'QZ-026', category:'logic', difficulty:'easy', question_type:'visual', visual_prompt:'🔴  🔴  🔵  🔴  🔴  🔵  ?', question:'Какой цвет должен идти следующим в повторяющейся последовательности?', options:['Красный','Синий','Жёлтый','Зелёный'] }
 ]
 
 export const WHAT_SCENARIOS = [

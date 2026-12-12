@@ -526,3 +526,51 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- Quiz correctness must remain private until HOST reveals the question.
+DO $quiz_privacy$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_player_user uuid := gen_random_uuid();
+  v_player uuid;
+  v_room uuid;
+  v_match uuid;
+  v_game uuid;
+  v_submit jsonb;
+  v_entry jsonb;
+  v_public jsonb;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_player_user);
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('960001',v_host,'in_match',2) RETURNING id INTO v_room;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_player_user,'Quiz Player') RETURNING id INTO v_player;
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['quiz-chaos'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'quiz-chaos',1,'active','question',
+    '{"round_no":1,"options":["A","B","C","D"],"is_bonus":false}'::jsonb
+  ) RETURNING id INTO v_game;
+  INSERT INTO public.game_secrets(match_game_id,round_no,secret_key,payload)
+  VALUES(v_game,1,'quiz-answer','{"correct_option":1,"explanation":"Server-only explanation"}'::jsonb);
+
+  PERFORM set_config('request.jwt.claim.sub',v_player_user::text,false);
+  v_submit := public.submit_game_entry(v_game,1,'quiz-answer','{"choice":"1"}'::jsonb);
+  SELECT payload INTO v_entry FROM public.game_entries
+  WHERE match_game_id=v_game AND round_no=1 AND player_id=v_player AND entry_key='quiz-answer';
+  IF v_submit ? 'is_correct' AND v_submit -> 'is_correct' <> 'null'::jsonb THEN
+    RAISE EXCEPTION 'Quiz submit RPC leaked correctness before reveal';
+  END IF;
+  IF NOT coalesce((v_entry ->> 'is_correct')::boolean,false) THEN
+    RAISE EXCEPTION 'Quiz server did not store the correct result';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_reveal_game_round(v_game,1);
+  SELECT public_state INTO v_public FROM public.match_games WHERE id=v_game;
+  IF (v_public ->> 'correct_option')::integer <> 1
+     OR v_public ->> 'revealed_explanation' <> 'Server-only explanation' THEN
+    RAISE EXCEPTION 'Quiz answer was not published after HOST reveal';
+  END IF;
+END;
+$quiz_privacy$;

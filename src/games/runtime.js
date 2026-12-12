@@ -426,7 +426,7 @@ function renderPlayerDraw(snapshot, session, me) {
         ).join('') + '</div><div class="drawing-size">' +
         [3,7,13].map((size,index) => '<button data-draw-size="' + size + '" class="' + (index===1?'is-active':'') + '">' +
           ['Тонкая','Средняя','Толстая'][index] + '</button>').join('') +
-        '</div><div class="drawing-actions"><button data-draw-action="undo">Отменить</button><button data-draw-action="clear">Очистить</button></div></div>' +
+        '</div><div class="drawing-actions"><button type="button" class="drawing-eraser" data-draw-eraser>Ластик</button><button type="button" data-draw-action="undo">Отменить</button><button type="button" data-draw-action="clear">Очистить</button></div></div>' +
         '<p>Не используй буквы и цифры. Только рисунок!</p></div>'
     }
     const correct = guessEntry && guessEntry.payload && guessEntry.payload.is_correct
@@ -1111,6 +1111,16 @@ function bindCanvas(root, context) {
     button.addEventListener('click',() => {
       color = button.getAttribute('data-draw-color')
       root.querySelectorAll('[data-draw-color]').forEach((node) => node.classList.toggle('is-active',node===button))
+      root.querySelectorAll('[data-draw-eraser]').forEach((node) => node.classList.remove('is-active'))
+    })
+  })
+  root.querySelectorAll('[data-draw-eraser]').forEach((button) => {
+    button.addEventListener('click',() => {
+      color = '#fffdf5'
+      size = 24
+      button.classList.add('is-active')
+      root.querySelectorAll('[data-draw-color]').forEach((node) => node.classList.remove('is-active'))
+      root.querySelectorAll('[data-draw-size]').forEach((node) => node.classList.remove('is-active'))
     })
   })
   root.querySelectorAll('[data-draw-size]').forEach((button) => {

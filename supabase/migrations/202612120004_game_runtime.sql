@@ -1032,6 +1032,34 @@ begin
       true
     )
     where id = p_match_game_id;
+  elsif p_entry_key = 'prediction' then
+    update public.match_games
+    set public_state = jsonb_set(
+      public_state,
+      '{prediction_count}',
+      to_jsonb((
+        select count(*) from public.game_entries
+        where match_game_id = p_match_game_id
+          and round_no = p_round_no
+          and entry_key = 'prediction'
+      )),
+      true
+    )
+    where id = p_match_game_id;
+  elsif p_entry_key = 'reaction-result' then
+    update public.match_games
+    set public_state = jsonb_set(
+      public_state,
+      '{reaction_count}',
+      to_jsonb((
+        select count(*) from public.game_entries
+        where match_game_id = p_match_game_id
+          and round_no = p_round_no
+          and entry_key = 'reaction-result'
+      )),
+      true
+    )
+    where id = p_match_game_id;
   end if;
 
   if p_entry_key = 'guess' then

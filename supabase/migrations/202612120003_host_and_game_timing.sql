@@ -257,14 +257,6 @@ begin
         raise exception 'Unknown timing option % for game %', v_field, v_key;
       end if;
 
-      if (v_value::integer) <> all (array(
-        select unnest(v_allowed)
-      )) then
-        -- Checked below with a simple membership test. This branch is retained
-        -- only to keep the allowed value list explicit in one place.
-        null;
-      end if;
-
       if not (v_value::integer = any(v_allowed)) then
         raise exception 'Unsupported value % for %.%', v_value, v_key, v_field;
       end if;

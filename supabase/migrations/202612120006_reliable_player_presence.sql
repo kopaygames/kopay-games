@@ -59,3 +59,33 @@ $$;
 
 revoke all on function public.heartbeat_room(uuid) from public, anon;
 grant execute on function public.heartbeat_room(uuid) to authenticated;
+
+
+-- Closing a room also clears the visible presence flags for its players.
+-- Player rows and all historical match/vote/result data remain untouched.
+create or replace function public.close_room(p_room_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+begin
+  update public.rooms
+  set status = 'closed'
+  where id = p_room_id
+    and host_user_id = auth.uid()
+    and status <> 'closed';
+
+  if not found then
+    raise exception 'Only the host can close this room or it is already closed';
+  end if;
+
+  update public.players
+  set is_connected = false,
+      is_ready = false
+  where room_id = p_room_id;
+end;
+$$;
+
+revoke all on function public.close_room(uuid) from public, anon;
+grant execute on function public.close_room(uuid) to authenticated;

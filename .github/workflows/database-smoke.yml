@@ -69,7 +69,7 @@ jobs:
           done
       - name: Re-apply host and game runtime migrations against existing schema
         run: |
-          for migration in supabase/migrations/202612120003_host_and_game_timing.sql supabase/migrations/202612120004_host_screen_and_game_settings.sql supabase/migrations/202612120005_game_runtime.sql; do
+          for migration in supabase/migrations/202612120003_host_and_game_timing.sql supabase/migrations/202612120004_host_screen_and_game_settings.sql supabase/migrations/202612120005_game_runtime.sql supabase/migrations/202612120006_reliable_player_presence.sql; do
             echo "Re-applying $migration"
             psql -v ON_ERROR_STOP=1 -f "$migration"
           done

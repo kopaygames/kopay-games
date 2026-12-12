@@ -1471,8 +1471,9 @@ export function bindGameRuntime(root, context) {
       const halfAt = new Date(phase.phase_started_at).getTime() + Number(phase.phase_duration_seconds || 0) * 500
       const delay = Math.max(0, halfAt - Date.now())
       const timer = window.setTimeout(async () => {
-        drawHintTimers.delete(hintKey)
         try {
+          // Keep the timer registered while refreshing the room. Rendering the
+          // HOST screen during this check must not schedule a second hint.
           const fresh = context.onRefresh ? await context.onRefresh() : context.snapshot
           const freshGame = fresh && fresh.currentGame
           const freshState = freshGame && freshGame.public_state || {}
@@ -1482,11 +1483,16 @@ export function bindGameRuntime(root, context) {
             freshGame.phase_key !== 'drawing-guessing' ||
             freshGame.phase_paused_at ||
             freshState.hint_shown
-          ) return
+          ) {
+            drawHintTimers.delete(hintKey)
+            return
+          }
 
           await hostShowDrawHint(phase.id, Number(freshState.round_no || currentRound(context.snapshot)))
+          drawHintTimers.delete(hintKey)
           if (context.onRefresh) await context.onRefresh()
         } catch (error) {
+          drawHintTimers.delete(hintKey)
           if (context.onToast) context.onToast(error.message || 'Не удалось показать подсказку.', 'error')
         }
       }, delay)

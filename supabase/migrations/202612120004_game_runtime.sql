@@ -1026,6 +1026,8 @@ declare
   v_cards jsonb;
   v_judge_id uuid;
   v_auto_selected boolean := false;
+  v_hero_id uuid;
+  v_option_count integer;
 begin
   select mg.game_key, m.room_id, (mg.public_state ->> 'judge_player_id')::uuid
   into v_game_key, v_room_id, v_judge_id
@@ -1035,6 +1037,36 @@ begin
 
   if not found or not public.is_room_host(v_room_id) then
     raise exception 'Only the HOST can reveal a game round';
+  end if;
+
+  -- Resolve a missed hero choice with a random valid option at round timeout.
+  if v_game_key = 'what-would-you-do' then
+    select (public_state ->> 'hero_player_id')::uuid,
+           jsonb_array_length(coalesce(public_state -> 'options','[]'::jsonb))
+    into v_hero_id,v_option_count
+    from public.match_games
+    where id=p_match_game_id;
+
+    if v_hero_id is not null and v_option_count > 0 and not exists (
+      select 1 from public.game_entries
+      where match_game_id=p_match_game_id and round_no=p_round_no
+        and player_id=v_hero_id and entry_key='hero-choice'
+    ) then
+      insert into public.game_entries(match_game_id,round_no,player_id,entry_key,payload,is_revealed)
+      values (
+        p_match_game_id,p_round_no,v_hero_id,'hero-choice',
+        jsonb_build_object('choice',floor(random()*v_option_count)::integer,'auto_selected',true),
+        false
+      )
+      on conflict (match_game_id,round_no,player_id,entry_key) do nothing;
+
+      update public.match_games
+      set public_state=public_state || jsonb_build_object(
+        'hero_choice_submitted',true,
+        'hero_choice_auto_selected',true
+      )
+      where id=p_match_game_id;
+    end if;
   end if;
 
   update public.game_entries
@@ -2745,6 +2777,8 @@ declare
   v_cards jsonb;
   v_judge_id uuid;
   v_auto_selected boolean := false;
+  v_hero_id uuid;
+  v_option_count integer;
 begin
   select mg.game_key, m.room_id, (mg.public_state ->> 'judge_player_id')::uuid
   into v_game_key, v_room_id, v_judge_id
@@ -2754,6 +2788,36 @@ begin
 
   if not found or not public.is_room_host(v_room_id) then
     raise exception 'Only the HOST can reveal a game round';
+  end if;
+
+  -- Resolve a missed hero choice with a random valid option at round timeout.
+  if v_game_key = 'what-would-you-do' then
+    select (public_state ->> 'hero_player_id')::uuid,
+           jsonb_array_length(coalesce(public_state -> 'options','[]'::jsonb))
+    into v_hero_id,v_option_count
+    from public.match_games
+    where id=p_match_game_id;
+
+    if v_hero_id is not null and v_option_count > 0 and not exists (
+      select 1 from public.game_entries
+      where match_game_id=p_match_game_id and round_no=p_round_no
+        and player_id=v_hero_id and entry_key='hero-choice'
+    ) then
+      insert into public.game_entries(match_game_id,round_no,player_id,entry_key,payload,is_revealed)
+      values (
+        p_match_game_id,p_round_no,v_hero_id,'hero-choice',
+        jsonb_build_object('choice',floor(random()*v_option_count)::integer,'auto_selected',true),
+        false
+      )
+      on conflict (match_game_id,round_no,player_id,entry_key) do nothing;
+
+      update public.match_games
+      set public_state=public_state || jsonb_build_object(
+        'hero_choice_submitted',true,
+        'hero_choice_auto_selected',true
+      )
+      where id=p_match_game_id;
+    end if;
   end if;
 
   update public.game_entries

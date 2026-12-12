@@ -181,7 +181,7 @@ function renderFunnyHost(snapshot) {
   const judge = (snapshot.players || []).find((player) => player.id === state.judge_player_id)
   const cards = snapshot.funnyVoteCards || state.vote_cards || []
   const prompt = FUNNY_PROMPTS.find((item) => item.id === state.prompt_id)
-  const answersCount = entriesFor(snapshot, round, 'answer').length
+  const answersCount = Number(state.answer_count || entriesFor(snapshot, round, 'answer').length)
   const cardsHtml = cards.map((card, index) =>
     '<div class="funny-answer-card"><span>' + String.fromCharCode(65 + index) + '</span><p>' + h(card.text) + '</p></div>'
   ).join('')
@@ -818,7 +818,8 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
   }
   if (action === 'prepare-funny-vote') {
     const prompt = FUNNY_PROMPTS.find((item) => item.id === state.prompt_id) || FUNNY_PROMPTS[0]
-    if (!entriesFor(snapshot, Number(state.round_no || 1), 'answer').length) {
+    const prepared = await hostPrepareFunnyCards(game.id, Number(state.round_no || 1), prompt.decoys)
+    if (prepared.no_answers) {
       const noAnswer = Object.assign({}, state, {
         stage:'round-results',
         round_result:{ title:'Раунд без ответов', description:'Никто не отправил ответ. Очки не начисляются.', scores:{} }
@@ -827,7 +828,6 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
       await refresh()
       return
     }
-    await hostPrepareFunnyCards(game.id, Number(state.round_no || 1), prompt.decoys)
     const nextState = Object.assign({}, state, { stage:'vote', vote_cards_ready:true })
     await hostSetGamePhase(game.id, 'vote', Number(game.settings && game.settings.vote_seconds || 20), nextState)
     await refresh()

@@ -1536,3 +1536,100 @@ BEGIN
   END IF;
 END;
 $funny_prompt_smoke$;
+
+ 
+-- HOST may skip timed player-choice stages early; automatic timeouts use the
+-- same guarded, host-only functions after the timer expires.
+DO $manual_skip_smoke$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_artist_user uuid := gen_random_uuid();
+  v_hero_user uuid := gen_random_uuid();
+  v_artist uuid;
+  v_hero uuid;
+  v_room uuid;
+  v_match uuid;
+  v_draw_game uuid;
+  v_what_game uuid;
+  v_word_ids text[];
+  v_state jsonb;
+  v_choice integer;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_artist_user),(v_hero_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('960001',v_host,'in_match',2) RETURNING id INTO v_room;
+
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_artist_user,'Artist') RETURNING id INTO v_artist;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_hero_user,'Hero') RETURNING id INTO v_hero;
+
+  SELECT array_agg(id) INTO v_word_ids
+  FROM (
+    SELECT id FROM public.draw_word_bank
+    WHERE difficulty='easy'
+    ORDER BY id
+    LIMIT 3
+  ) words;
+  IF coalesce(array_length(v_word_ids,1),0) <> 3 THEN
+    RAISE EXCEPTION 'Three drawing choices were not seeded';
+  END IF;
+
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['draw-guess'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(
+    match_id,game_key,position,status,phase_key,phase_started_at,
+    phase_duration_seconds,public_state
+  )
+  VALUES(
+    v_match,'draw-guess',1,'active','word-selection',clock_timestamp(),
+    30,jsonb_build_object(
+      'round_no',1,'artist_player_id',v_artist,'word_option_ids',to_jsonb(v_word_ids)
+    )
+  ) RETURNING id INTO v_draw_game;
+
+  -- Timer is deliberately still running: HOST's explicit skip must work now.
+  PERFORM public.host_auto_select_artist_word(v_draw_game,1);
+  IF NOT EXISTS (
+    SELECT 1 FROM public.game_entries
+    WHERE match_game_id=v_draw_game AND round_no=1
+      AND player_id=v_artist AND entry_key='secret-word'
+      AND payload ->> 'word_id'=ANY(v_word_ids)
+  ) THEN
+    RAISE EXCEPTION 'HOST could not skip drawing-word selection before timeout';
+  END IF;
+  SELECT public_state INTO v_state FROM public.match_games WHERE id=v_draw_game;
+  IF NOT coalesce((v_state ->> 'word_ready')::boolean,false) THEN
+    RAISE EXCEPTION 'Drawing word auto-selection did not update public progress';
+  END IF;
+
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['what-would-you-do'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(
+    match_id,game_key,position,status,phase_key,phase_started_at,
+    phase_duration_seconds,public_state
+  )
+  VALUES(
+    v_match,'what-would-you-do',1,'active','hero-choice',clock_timestamp(),
+    30,jsonb_build_object(
+      'round_no',1,'hero_player_id',v_hero,
+      'options',jsonb_build_array('A','B','C','D')
+    )
+  ) RETURNING id INTO v_what_game;
+
+  PERFORM public.host_auto_select_hero_choice(v_what_game,1);
+  SELECT (payload ->> 'choice')::integer INTO v_choice
+  FROM public.game_entries
+  WHERE match_game_id=v_what_game AND round_no=1
+    AND player_id=v_hero AND entry_key='hero-choice';
+  IF v_choice IS NULL OR v_choice NOT BETWEEN 0 AND 3 THEN
+    RAISE EXCEPTION 'HOST could not skip hero choice before timeout';
+  END IF;
+  SELECT public_state INTO v_state FROM public.match_games WHERE id=v_what_game;
+  IF NOT coalesce((v_state ->> 'hero_choice_submitted')::boolean,false) THEN
+    RAISE EXCEPTION 'Hero auto-selection did not update public progress';
+  END IF;
+END;
+$manual_skip_smoke$;

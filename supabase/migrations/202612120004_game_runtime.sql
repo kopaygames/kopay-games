@@ -1817,7 +1817,8 @@ begin
   select m.room_id into v_room_id
   from public.match_games mg join public.matches m on m.id=mg.match_id
   where mg.id=p_match_game_id and mg.game_key='draw-guess'
-    and mg.phase_key='word-selection';
+    and mg.phase_key in ('setup','word-selection')
+    and mg.status in ('active','waiting');
   if not found or not public.is_room_host(v_room_id) then
     raise exception 'Only HOST can prepare drawing prompts';
   end if;

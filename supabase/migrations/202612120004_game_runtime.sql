@@ -62,7 +62,7 @@ alter table public.game_secrets
   drop constraint if exists game_secrets_secret_key_check;
 alter table public.game_secrets
   add constraint game_secrets_secret_key_check
-  check (secret_key in ('quiz-answer','bluff-fact'));
+  check (secret_key in ('quiz-answer','bluff-fact','funny-cards'));
 
 alter table public.game_entries enable row level security;
 alter table public.game_secrets enable row level security;
@@ -659,9 +659,14 @@ begin
   end if;
 
   if p_entry_key = 'judge-vote' then
+    select payload -> 'cards' into v_secret
+    from public.game_secrets
+    where match_game_id = p_match_game_id
+      and round_no = p_round_no
+      and secret_key = 'funny-cards';
     if not exists (
       select 1
-      from jsonb_array_elements(coalesce(v_public_state -> 'vote_cards','[]'::jsonb)) card
+      from jsonb_array_elements(coalesce(v_secret,'[]'::jsonb)) card
       where card ->> 'token' = p_payload ->> 'card_token'
     ) then
       raise exception 'This answer card is no longer available';
@@ -830,16 +835,57 @@ begin
     ));
   end loop;
 
+  insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
+  values(p_match_game_id,p_round_no,'funny-cards',jsonb_build_object('cards',v_cards))
+  on conflict(match_game_id,round_no,secret_key) do update set payload=excluded.payload;
+
   update public.match_games
-  set public_state = jsonb_set(public_state, '{vote_cards}', v_cards, true)
+  set public_state = public_state || jsonb_build_object(
+    'vote_cards_ready', true,
+    'vote_card_count', jsonb_array_length(v_cards)
+  )
   where id = p_match_game_id;
 
   return jsonb_build_object(
-    'cards', v_cards,
     'card_count', jsonb_array_length(v_cards)
   );
 end;
-$$;
+$;
+
+create or replace function public.get_funny_vote_cards(p_match_game_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $
+declare
+  v_room uuid;
+  v_judge uuid;
+  v_player uuid;
+  v_cards jsonb;
+begin
+  select m.room_id,(mg.public_state ->> 'judge_player_id')::uuid
+  into v_room,v_judge
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='funny-answers';
+  if not found then raise exception 'Funny Answers game not found'; end if;
+
+  select id into v_player from public.players
+  where room_id=v_room and user_id=auth.uid();
+
+  if not public.is_room_host(v_room) and (v_player is null or v_player <> v_judge) then
+    raise exception 'Only HOST or the current judge can see anonymous cards';
+  end if;
+
+  select payload -> 'cards' into v_cards
+  from public.game_secrets
+  where match_game_id=p_match_game_id
+    and round_no = (select (public_state ->> 'round_no')::integer from public.match_games where id=p_match_game_id)
+    and secret_key='funny-cards';
+
+  return coalesce(v_cards,'[]'::jsonb);
+end;
+$;
 
 create or replace function public.host_reveal_game_round(
   p_match_game_id uuid,
@@ -852,9 +898,12 @@ set search_path = public, auth, pg_temp
 as $$
 declare
   v_room_id uuid;
+  v_game_key text;
   v_count integer;
+  v_selected_token uuid;
+  v_cards jsonb;
 begin
-  select m.room_id into v_room_id
+  select mg.game_key, m.room_id into v_game_key, v_room_id
   from public.match_games mg
   join public.matches m on m.id = mg.match_id
   where mg.id = p_match_game_id;
@@ -871,6 +920,43 @@ begin
     and is_revealed = false;
 
   get diagnostics v_count = row_count;
+
+  if v_game_key = 'funny-answers' then
+    select payload -> 'cards' into v_cards
+    from public.game_secrets
+    where match_game_id=p_match_game_id
+      and round_no=p_round_no
+      and secret_key='funny-cards';
+
+    if not exists (
+      select 1 from public.game_entries
+      where match_game_id=p_match_game_id
+        and round_no=p_round_no
+        and entry_key='judge-vote'
+    ) then
+      select (card ->> 'token')::uuid into v_selected_token
+      from jsonb_array_elements(coalesce(v_cards,'[]'::jsonb)) card
+      order by random() limit 1;
+    else
+      select (ge.payload ->> 'card_token')::uuid into v_selected_token
+      from public.game_entries ge
+      where ge.match_game_id=p_match_game_id
+        and ge.round_no=p_round_no
+        and ge.entry_key='judge-vote'
+      limit 1;
+    end if;
+
+    update public.match_games
+    set public_state = public_state || jsonb_build_object(
+      'selected_card_token', v_selected_token,
+      'auto_selected', not exists (
+        select 1 from public.game_entries
+        where match_game_id=p_match_game_id and round_no=p_round_no and entry_key='judge-vote'
+      ),
+      'vote_cards', coalesce(v_cards,'[]'::jsonb)
+    )
+    where id=p_match_game_id;
+  end if;
 
   update public.match_games
   set public_state = jsonb_set(public_state, '{round_revealed}', 'true'::jsonb, true)
@@ -1101,6 +1187,8 @@ revoke all on function public.host_set_game_phase(uuid, text, integer, jsonb, te
 revoke all on function public.host_pause_match_game(uuid, boolean) from public, anon;
 revoke all on function public.submit_game_entry(uuid, integer, text, jsonb) from public, anon;
 revoke all on function public.host_set_game_secret(uuid, integer, text, jsonb) from public, anon;
+revoke all on function public.get_funny_vote_cards(uuid) from public, anon;
+grant execute on function public.get_funny_vote_cards(uuid) to authenticated;
 revoke all on function public.host_prepare_funny_cards(uuid, integer, text[]) from public, anon;
 revoke all on function public.host_reveal_game_round(uuid, integer) from public, anon;
 revoke all on function public.host_finish_match_game(uuid, jsonb) from public, anon;

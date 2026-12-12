@@ -1226,6 +1226,9 @@ BEGIN
   PERFORM public.submit_game_entry(v_game,1,'quiz-answer',jsonb_build_object('choice','0'));
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
   SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
+  IF (v_state ->> 'quiz_answer_count')::integer <> 2 THEN
+    RAISE EXCEPTION 'HOST answer progress count is incorrect';
+  END IF;
   IF v_state ? 'correct_option' OR v_state ? 'revealed_explanation' THEN
     RAISE EXCEPTION 'Quiz answer key was published before reveal';
   END IF;

@@ -4,6 +4,7 @@ import {
   joinRoom,
   getRoomSnapshot,
   setPlayerReady,
+  updateRoomSettings,
   startMatchVoting,
   submitGameVotes,
   finalizeGameSelection,
@@ -23,6 +24,31 @@ const games = [
   { key: 'reaction-battle', n: '06', title: 'Битва реакции', type: 'АРКАДА', desc: 'Не моргай. Не торопись. Жми первым.', color: 'gold', icon: 'ϟ' }
 ]
 
+const DEFAULT_SETTINGS = {
+  game_durations: {
+    'funny-answers': { answer_seconds: 60, vote_seconds: 20 },
+    'draw-guess': { draw_seconds: 60, guess_seconds: 45 },
+    'bluff-master': { answer_seconds: 45, vote_seconds: 20 },
+    'quiz-chaos': { question_seconds: 15, question_count: 10 },
+    'what-would-you-do': { choice_seconds: 20, prediction_seconds: 20 },
+    'reaction-battle': { rounds: 5 }
+  }
+}
+
+const timingFields = [
+  { game: 'funny-answers', label: 'Время на ответ', key: 'answer_seconds', options: [30, 45, 60, 90], unit: 'сек' },
+  { game: 'funny-answers', label: 'Голосование', key: 'vote_seconds', options: [15, 20, 30], unit: 'сек' },
+  { game: 'draw-guess', label: 'Рисование', key: 'draw_seconds', options: [30, 45, 60, 90], unit: 'сек' },
+  { game: 'draw-guess', label: 'Угадывание', key: 'guess_seconds', options: [15, 30, 45, 60], unit: 'сек' },
+  { game: 'bluff-master', label: 'Ответы игроков', key: 'answer_seconds', options: [30, 45, 60, 90], unit: 'сек' },
+  { game: 'bluff-master', label: 'Голосование', key: 'vote_seconds', options: [15, 20, 30], unit: 'сек' },
+  { game: 'quiz-chaos', label: 'На вопрос', key: 'question_seconds', options: [10, 15, 20, 30], unit: 'сек' },
+  { game: 'quiz-chaos', label: 'Количество вопросов', key: 'question_count', options: [5, 10, 15], unit: 'шт.' },
+  { game: 'what-would-you-do', label: 'Выбор варианта', key: 'choice_seconds', options: [15, 20, 30], unit: 'сек' },
+  { game: 'what-would-you-do', label: 'Предсказание', key: 'prediction_seconds', options: [15, 20, 30], unit: 'сек' },
+  { game: 'reaction-battle', label: 'Количество раундов', key: 'rounds', options: [3, 5, 7], unit: 'раундов' }
+]
+
 const STORAGE_KEY = 'kopay-games-room-v1'
 const app = document.querySelector('#app')
 
@@ -31,24 +57,25 @@ let roomSnapshot = null
 let selectedVoteGames = []
 let stopWatchingRoom = null
 let heartbeatTimer = null
+let clockTimer = null
 let isBusy = false
 
 function escapeHtml(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, function (char) {
-    return {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;'
-    }[char]
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]
   })
+}
+
+function settingsForRoom() {
+  const saved = roomSnapshot && roomSnapshot.room && roomSnapshot.room.settings
+  return saved && saved.game_durations
+    ? saved
+    : JSON.parse(JSON.stringify(DEFAULT_SETTINGS))
 }
 
 function showToast(message, type) {
   const oldToast = document.querySelector('.toast')
   if (oldToast) oldToast.remove()
-
   const toast = document.createElement('div')
   toast.className = 'toast ' + (type || '')
   toast.textContent = message
@@ -61,67 +88,50 @@ function renderHome() {
     return '<article class="game-card ' + game.color + '">' +
       '<div class="card-top"><span>' + game.n + ' / ' + game.type + '</span><span class="game-icon">' + game.icon + '</span></div>' +
       '<h3>' + game.title + '</h3><p>' + game.desc + '</p>' +
-      '<div class="card-bottom"><span>ВХОДИТ В KOPAY GAMES</span><span>↗</span></div>' +
-      '</article>'
+      '<div class="card-bottom"><span>ВХОДИТ В KOPAY GAMES</span><span>↗</span></div></article>'
   }).join('')
 
   app.innerHTML =
     '<div class="noise"></div>' +
-    '<header class="topbar">' +
-      '<a class="brand" href="#" aria-label="KOPAY GAMES"><span class="brand-mark">K</span><span>KOPAY <i>GAMES</i></span></a>' +
-      '<div class="top-meta"><span class="live-dot"></span> PARTY PLATFORM <span class="version">V0.1</span></div>' +
-    '</header>' +
-    '<main>' +
-      '<section class="hero">' +
-        '<div class="eyebrow"><span></span> YOUR GAME NIGHT STARTS HERE</div>' +
-        '<h1>ИГРАЙ<br/><span>ВМЕСТЕ.</span></h1>' +
-        '<p class="hero-copy">Одна комната. До четырёх игроков. Шесть способов<br class="desktop"/> проверить вашу дружбу.</p>' +
-        '<div class="hero-actions">' +
-          '<button class="primary" id="create-room">Создать комнату <span>↗</span></button>' +
-          '<button class="secondary" id="join-room">Войти по коду</button>' +
-        '</div>' +
-        '<div class="hero-foot"><span>02 — 04 PLAYERS</span><span>6 ORIGINAL GAMES</span><span>100% CHAOS</span></div>' +
-        '<div class="orb orb-one"></div><div class="orb orb-two"></div>' +
-      '</section>' +
-      '<section class="games-section">' +
-        '<div class="section-head"><div><div class="eyebrow">THE PLAYGROUND</div><h2>ВЫБИРАЙ СВОЙ <span>ХАОС.</span></h2></div><div class="section-count">01—06 <span>/ GAMES</span></div></div>' +
-        '<div class="game-grid">' + cards + '</div>' +
-      '</section>' +
-      '<footer><span class="brand-mini">KOPAY <i>GAMES</i></span><span>MADE FOR GAME NIGHTS.</span><span>© 2026 KOPAY STUDIO</span></footer>' +
-    '</main>'
+    '<header class="topbar"><a class="brand" href="#" aria-label="KOPAY GAMES"><span class="brand-mark">K</span><span>KOPAY <i>GAMES</i></span></a>' +
+    '<div class="top-meta"><span class="live-dot"></span> PARTY PLATFORM <span class="version">V0.2</span></div></header>' +
+    '<main><section class="hero"><div class="eyebrow"><span></span> YOUR GAME NIGHT STARTS HERE</div>' +
+    '<h1>ИГРАЙ<br/><span>ВМЕСТЕ.</span></h1>' +
+    '<p class="hero-copy">Один большой экран. До четырёх игроков. Шесть способов<br class="desktop"/> проверить вашу дружбу.</p>' +
+    '<div class="hero-actions"><button class="primary" id="create-room">Стать HOST <span>↗</span></button>' +
+    '<button class="secondary" id="join-room">Войти как игрок</button></div>' +
+    '<div class="hero-foot"><span>01 HOST SCREEN</span><span>02 — 04 PLAYERS</span><span>6 ORIGINAL GAMES</span></div>' +
+    '<div class="orb orb-one"></div><div class="orb orb-two"></div></section>' +
+    '<section class="games-section"><div class="section-head"><div><div class="eyebrow">THE PLAYGROUND</div><h2>ВЫБИРАЙ СВОЙ <span>ХАОС.</span></h2></div>' +
+    '<div class="section-count">01—06 <span>/ GAMES</span></div></div><div class="game-grid">' + cards + '</div></section>' +
+    '<footer><span class="brand-mini">KOPAY <i>GAMES</i></span><span>MADE FOR GAME NIGHTS.</span><span>© 2026 KOPAY STUDIO</span></footer></main>'
 
-  document.querySelector('#create-room').addEventListener('click', function () { openRoomModal('create') })
-  document.querySelector('#join-room').addEventListener('click', function () { openRoomModal('join') })
+  document.querySelector('#create-room').addEventListener('click', function () { openRoomModal('host') })
+  document.querySelector('#join-room').addEventListener('click', function () { openRoomModal('player') })
 }
 
 function openRoomModal(mode) {
-  const isJoin = mode === 'join'
-  const extraField = isJoin
-    ? '<label class="field-label">КОД КОМНАТЫ<input name="code" id="room-code-input" class="field-input code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required /></label>'
-    : '<label class="field-label">МАКСИМУМ ИГРОКОВ<select name="maxPlayers" class="field-input"><option value="4">4 игрока</option><option value="3">3 игрока</option><option value="2">2 игрока</option></select></label>'
+  const isHost = mode === 'host'
+  const extraField = isHost
+    ? '<label class="field-label">МАКСИМУМ ИГРОКОВ<select name="maxPlayers" class="field-input"><option value="4">4 игрока</option><option value="3">3 игрока</option><option value="2">2 игрока</option></select></label>'
+    : '<label class="field-label">КОД КОМНАТЫ<input name="code" id="room-code-input" class="field-input code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required /></label>'
 
   app.insertAdjacentHTML('beforeend',
     '<div class="modal" id="room-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">' +
-      '<form class="modal-box room-form" id="room-form">' +
-        '<button class="close" type="button" id="close-modal" aria-label="Закрыть">×</button>' +
-        '<div class="eyebrow">LET\'S PLAY</div>' +
-        '<h2 id="modal-title">' + (isJoin ? 'ВОЙТИ В КОМНАТУ' : 'СОЗДАТЬ КОМНАТУ') + '</h2>' +
-        '<p>' + (isJoin ? 'Введи код комнаты, который показал HOST.' : 'Придумай никнейм. Друзья подключатся по коду.') + '</p>' +
-        '<label class="field-label">ТВОЙ НИКНЕЙМ<input name="nickname" class="field-input" maxlength="20" autocomplete="nickname" placeholder="Например, KOPAY" required /></label>' +
-        extraField +
-        '<div class="form-error" id="form-error" role="alert"></div>' +
-        '<button class="primary form-submit" type="submit">' + (isJoin ? 'Подключиться' : 'Создать комнату') + '<span>↗</span></button>' +
-      '</form>' +
-    '</div>'
+    '<form class="modal-box room-form" id="room-form"><button class="close" type="button" id="close-modal" aria-label="Закрыть">×</button>' +
+    '<div class="eyebrow">' + (isHost ? 'HOST SCREEN' : 'PLAYER CONTROLLER') + '</div>' +
+    '<h2 id="modal-title">' + (isHost ? 'СОЗДАТЬ КОМНАТУ' : 'ВОЙТИ В КОМНАТУ') + '</h2>' +
+    '<p>' + (isHost ? 'Ты будешь ведущим. Игровые места останутся друзьям.' : 'Введи код комнаты, который показывает HOST.') + '</p>' +
+    '<label class="field-label">' + (isHost ? 'ИМЯ ВЕДУЩЕГО' : 'ТВОЙ НИКНЕЙМ') +
+    '<input name="nickname" class="field-input" maxlength="20" autocomplete="nickname" placeholder="' + (isHost ? 'Например, KOPAY HOST' : 'Например, KOPAY') + '" required /></label>' +
+    extraField + '<div class="form-error" id="form-error" role="alert"></div>' +
+    '<button class="primary form-submit" type="submit">' + (isHost ? 'Создать комнату' : 'Подключиться') + '<span>↗</span></button></form></div>'
   )
 
   const modal = document.querySelector('#room-modal')
   const form = document.querySelector('#room-form')
-  const closeButton = document.querySelector('#close-modal')
-  closeButton.addEventListener('click', function () { modal.remove() })
-  modal.addEventListener('click', function (event) {
-    if (event.target === modal) modal.remove()
-  })
+  document.querySelector('#close-modal').addEventListener('click', function () { modal.remove() })
+  modal.addEventListener('click', function (event) { if (event.target === modal) modal.remove() })
 
   const codeInput = document.querySelector('#room-code-input')
   if (codeInput) {
@@ -140,42 +150,38 @@ function openRoomModal(mode) {
     const errorBox = document.querySelector('#form-error')
 
     if (!nickname || nickname.length > 20) {
-      errorBox.textContent = 'Никнейм должен содержать от 1 до 20 символов.'
+      errorBox.textContent = 'Имя должно содержать от 1 до 20 символов.'
       return
     }
 
     isBusy = true
     submitButton.disabled = true
-    submitButton.textContent = isJoin ? 'ПОДКЛЮЧАЕМ...' : 'СОЗДАЁМ...'
+    submitButton.textContent = isHost ? 'СОЗДАЁМ...' : 'ПОДКЛЮЧАЕМ...'
     errorBox.textContent = ''
 
     try {
-      let result
-      if (isJoin) {
-        const code = String(formData.get('code') || '').trim()
-        if (!/^[0-9]{6}$/.test(code)) throw new Error('Код комнаты должен состоять из шести цифр.')
-        result = await joinRoom(code, nickname)
-      } else {
-        result = await createRoom(nickname, Number(formData.get('maxPlayers') || 4))
-      }
+      const result = isHost
+        ? await createRoom(nickname, Number(formData.get('maxPlayers') || 4))
+        : await joinRoom(String(formData.get('code') || '').trim(), nickname)
 
       modal.remove()
-      await enterRoom(result)
+      await enterRoom(result, nickname, isHost ? 'host' : 'player')
     } catch (error) {
       errorBox.textContent = error.message || 'Не удалось выполнить действие. Попробуй ещё раз.'
       submitButton.disabled = false
-      submitButton.textContent = isJoin ? 'Подключиться ↗' : 'Создать комнату ↗'
+      submitButton.textContent = isHost ? 'Создать комнату ↗' : 'Подключиться ↗'
     } finally {
       isBusy = false
     }
   })
 }
 
-async function enterRoom(result) {
+async function enterRoom(result, nickname, role) {
   roomSession = {
     roomId: result.room_id,
-    playerId: result.player_id,
-    isHost: Boolean(result.is_host)
+    playerId: role === 'player' ? result.player_id : null,
+    role,
+    nickname
   }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
   selectedVoteGames = []
@@ -186,7 +192,11 @@ async function enterRoom(result) {
 
 async function refreshRoom() {
   if (!roomSession) return
-  roomSnapshot = await getRoomSnapshot(roomSession.roomId, roomSession.playerId)
+  roomSnapshot = await getRoomSnapshot(
+    roomSession.roomId,
+    roomSession.playerId,
+    roomSession.role === 'host'
+  )
   if (roomSnapshot.match && roomSnapshot.match.status === 'voting') {
     selectedVoteGames = roomSnapshot.myVotes.slice()
   }
@@ -195,6 +205,7 @@ async function refreshRoom() {
 function startRoomServices() {
   if (stopWatchingRoom) stopWatchingRoom()
   if (heartbeatTimer) window.clearInterval(heartbeatTimer)
+  if (clockTimer) window.clearInterval(clockTimer)
 
   stopWatchingRoom = watchRoom(roomSession.roomId, async function () {
     try {
@@ -213,132 +224,182 @@ function startRoomServices() {
   heartbeatTimer = window.setInterval(function () {
     if (roomSession) heartbeatRoom(roomSession.roomId).catch(function () {})
   }, 30000)
+
+  clockTimer = window.setInterval(updateVisibleClock, 250)
 }
 
 function stopRoomServices() {
-  if (stopWatchingRoom) {
-    stopWatchingRoom()
-    stopWatchingRoom = null
-  }
-  if (heartbeatTimer) {
-    window.clearInterval(heartbeatTimer)
-    heartbeatTimer = null
-  }
+  if (stopWatchingRoom) { stopWatchingRoom(); stopWatchingRoom = null }
+  if (heartbeatTimer) { window.clearInterval(heartbeatTimer); heartbeatTimer = null }
+  if (clockTimer) { window.clearInterval(clockTimer); clockTimer = null }
+}
+
+function updateVisibleClock() {
+  const node = document.querySelector('[data-phase-clock]')
+  if (!node || !roomSnapshot) return
+  const active = roomSnapshot.selectedGames.find(function (game) {
+    return game.phase_started_at && game.phase_duration_seconds
+  })
+  if (!active) return
+  const end = new Date(active.phase_started_at).getTime() + active.phase_duration_seconds * 1000
+  const remaining = Math.max(0, Math.ceil((end - Date.now()) / 1000))
+  node.textContent = String(Math.floor(remaining / 60)).padStart(2, '0') + ':' + String(remaining % 60).padStart(2, '0')
+  node.classList.toggle('timer-ended', remaining === 0)
 }
 
 function renderRoom() {
   if (!roomSnapshot || !roomSession) return
-  const room = roomSnapshot.room
-  const players = roomSnapshot.players
-  const me = players.find(function (player) { return player.id === roomSession.playerId })
-  const isHost = Boolean(me && me.is_host)
-  const connectedPlayers = players.filter(function (player) { return player.is_connected })
-  const allReady = players.length >= 2 &&
-    connectedPlayers.length === players.length &&
-    connectedPlayers.every(function (player) { return player.is_ready })
-  const match = roomSnapshot.match
+  if (roomSession.role === 'host') renderHostRoom()
+  else renderPlayerRoom()
+}
 
-  const playerCards = players.map(function (player, index) {
-    const flags = (player.is_host ? '<span class="player-crown">HOST</span>' : '') +
-      (player.id === roomSession.playerId ? '<span class="you-label">ЭТО ТЫ</span>' : '')
+function renderPlayerCards(players, currentPlayerId) {
+  if (!players.length) return '<div class="empty-players">Пока никто не подключился.</div>'
+
+  return players.map(function (player, index) {
+    const flags = (player.id === currentPlayerId ? '<span class="you-label">ЭТО ТЫ</span>' : '')
     const state = player.is_connected
       ? (player.is_ready ? '<span class="player-state ready">ГОТОВ</span>' : '<span class="player-state">ОЖИДАЕТ</span>')
       : '<span class="player-state offline">НЕ В СЕТИ</span>'
 
-    return '<article class="player-card">' +
-      '<div class="player-avatar">' + (index + 1) + '</div>' +
-      '<div class="player-info"><div class="player-name">' + escapeHtml(player.nickname) + '</div><div class="player-flags">' + flags + '</div></div>' +
-      state +
-      '</article>'
+    return '<article class="player-card"><div class="player-avatar">' + (index + 1) + '</div>' +
+      '<div class="player-info"><div class="player-name">' + escapeHtml(player.nickname) + '</div>' +
+      '<div class="player-flags">' + flags + '</div></div>' + state + '</article>'
   }).join('')
+}
 
-  let panel = ''
+function buildTimingEditor(settings) {
+  const durations = settings.game_durations || DEFAULT_SETTINGS.game_durations
+  return '<section class="host-panel timing-panel"><div class="panel-heading"><div><div class="eyebrow">MATCH CONTROL</div><h2>ДЛИТЕЛЬНОСТЬ ИГР</h2></div><span class="settings-mark">⚙</span></div>' +
+    '<p class="panel-description">Настрой время каждого этапа до начала матча. Выбранные значения сохранятся для всех игроков.</p>' +
+    '<div class="timing-grid">' + games.map(function (game) {
+      const fields = timingFields.filter(function (field) { return field.game === game.key })
+      return '<div class="timing-game"><div class="timing-game-title"><span class="timing-game-icon">' + game.icon + '</span><strong>' + game.title + '</strong></div>' +
+        fields.map(function (field) {
+          const value = Number(durations[game.key] && durations[game.key][field.key] || DEFAULT_SETTINGS.game_durations[game.key][field.key])
+          return '<label class="timing-field"><span>' + field.label + '</span><select class="field-input timing-select" data-game="' + field.game + '" data-field="' + field.key + '">' +
+            field.options.map(function (option) {
+              return '<option value="' + option + '"' + (option === value ? ' selected' : '') + '>' + option + ' ' + field.unit + '</option>'
+            }).join('') + '</select></label>'
+        }).join('') + '</div>'
+    }).join('') + '</div><div class="timing-footer"><span>ИЗМЕНЕНИЯ СОХРАНЯЮТСЯ В КОМНАТЕ</span><button class="primary" id="save-settings">Сохранить настройки</button></div></section>'
+}
+
+function collectTimingSettings() {
+  const settings = { game_durations: {} }
+  document.querySelectorAll('.timing-select').forEach(function (select) {
+    const game = select.getAttribute('data-game')
+    const field = select.getAttribute('data-field')
+    if (!settings.game_durations[game]) settings.game_durations[game] = {}
+    settings.game_durations[game][field] = Number(select.value)
+  })
+  return settings
+}
+
+function renderVoteSummary() {
+  const votes = roomSnapshot.allVotes || []
+  const voterCount = new Set(votes.map(function (vote) { return vote.player_id })).size
+  const connected = roomSnapshot.players.filter(function (player) { return player.is_connected }).length
+  const counts = games.map(function (game) {
+    return { game, count: votes.filter(function (vote) { return vote.game_key === game.key }).length }
+  }).sort(function (a, b) { return b.count - a.count })
+
+  return '<div class="vote-summary"><div class="vote-progress"><strong>' + voterCount + ' / ' + connected + '</strong><span>ИГРОКОВ ПРОГОЛОСОВАЛО</span></div>' +
+    counts.map(function (item) {
+      const width = votes.length ? Math.round(item.count / votes.length * 100) : 0
+      return '<div class="vote-result"><div class="vote-result-top"><span>' + item.game.title + '</span><strong>' + item.count + '</strong></div>' +
+        '<div class="vote-bar"><span style="width:' + width + '%"></span></div></div>'
+    }).join('') + '</div>'
+}
+
+function renderSelectedGames() {
+  const settings = roomSnapshot.match && roomSnapshot.match.settings && roomSnapshot.match.settings.game_durations
+    ? roomSnapshot.match.settings.game_durations
+    : DEFAULT_SETTINGS.game_durations
+
+  return roomSnapshot.selectedGames.map(function (item) {
+    const game = games.find(function (candidate) { return candidate.key === item.game_key })
+    const duration = item.settings || settings[item.game_key] || {}
+    const durationText = Object.entries(duration).map(function (entry) {
+      return entry[1] + (entry[0].includes('count') || entry[0] === 'rounds' ? ' шт.' : ' сек')
+    }).join(' · ')
+    const active = item.phase_started_at && item.phase_duration_seconds
+    return '<div class="selected-game"><span class="selected-position">' + String(item.position).padStart(2, '0') + '</span>' +
+      '<div class="selected-game-details"><strong>' + escapeHtml(game ? game.title : item.game_key) + '</strong><small>' + escapeHtml(durationText) + '</small></div>' +
+      (active ? '<span class="host-timer" data-phase-clock>--:--</span>' : '<span class="selected-status">' + (item.status === 'active' ? 'СЕЙЧАС' : 'В МАТЧЕ') + '</span>') +
+      '</div>'
+  }).join('')
+}
+
+function renderHostRoom() {
+  const room = roomSnapshot.room
+  const players = roomSnapshot.players
+  const connected = players.filter(function (player) { return player.is_connected })
+  const allReady = players.length >= 2 &&
+    players.length <= room.max_players &&
+    connected.length === players.length &&
+    connected.every(function (player) { return player.is_ready })
+  const match = roomSnapshot.match
+  const votingFinished = match && match.status === 'voting' &&
+    new Set((roomSnapshot.allVotes || []).map(function (vote) { return vote.player_id })).size >= connected.length
+  const settings = settingsForRoom()
+
+  let stagePanel = ''
   if (room.status === 'closed') {
-    panel = '<section class="lobby-panel"><div class="eyebrow">ROOM CLOSED</div><h2>КОМНАТА ЗАКРЫТА</h2><p>HOST завершил эту комнату. Можно вернуться на главную.</p></section>'
+    stagePanel = '<section class="host-panel"><div class="eyebrow">ROOM CLOSED</div><h2>КОМНАТА ЗАКРЫТА</h2><p>Комната завершена. Можешь вернуться на главную.</p></section>'
   } else if (match && match.status === 'voting') {
-    const voteCards = games.map(function (game) {
-      const chosen = selectedVoteGames.includes(game.key)
-      return '<button type="button" class="vote-card ' + game.color + (chosen ? ' chosen' : '') + '" data-game-key="' + game.key + '" aria-pressed="' + chosen + '">' +
-        '<span class="vote-card-number">' + game.n + ' / ' + game.type + '</span>' +
-        '<span class="vote-card-icon">' + game.icon + '</span>' +
-        '<strong>' + game.title + '</strong>' +
-        '<small>' + (chosen ? 'ВЫБРАНО' : 'НАЖМИ, ЧТОБЫ ВЫБРАТЬ') + '</small>' +
-      '</button>'
-    }).join('')
-
-    panel = '<section class="lobby-panel voting-panel">' +
-      '<div class="eyebrow">GAME SELECTION</div><h2>ВЫБИРАЙ ИГРЫ</h2>' +
-      '<p>Каждый игрок может выбрать до пяти игр. В матч попадут пять лидеров голосования.</p>' +
-      '<div class="vote-grid">' + voteCards + '</div>' +
-      '<div class="vote-actions"><span class="vote-counter">ВЫБРАНО: ' + selectedVoteGames.length + ' / 5</span>' +
-      '<button class="primary" id="submit-votes" ' + (selectedVoteGames.length < 1 ? 'disabled' : '') + '>Отправить голос <span>↗</span></button></div>' +
-      (roomSnapshot.myVotes.length ? '<div class="vote-note">Твой голос сохранён. Можно изменить выбор и отправить заново.</div>' : '') +
-      (isHost ? '<button class="secondary finalize-button" id="finalize-votes">Подвести итоги голосования</button>' : '') +
-    '</section>'
+    stagePanel = '<section class="host-panel"><div class="eyebrow">LIVE VOTING</div><h2>ГОЛОСОВАНИЕ ИГРОКОВ</h2><p class="panel-description">Ты не голосуешь — только наблюдаешь за выбором игроков и управляешь переходом дальше.</p>' +
+      renderVoteSummary() + '<button class="primary host-main-action" id="finalize-votes" ' + (votingFinished ? '' : 'disabled') + '>Подвести итоги и выбрать 5 игр <span>↗</span></button>' +
+      '<div class="ready-hint">' + (votingFinished ? 'Все игроки проголосовали.' : 'Ожидаем голоса всех подключённых игроков.') + '</div></section>'
   } else if (match && (match.status === 'in_progress' || match.status === 'finished')) {
-    const selectedCards = roomSnapshot.selectedGames.map(function (game) {
-      const details = games.find(function (item) { return item.key === game.game_key })
-      return '<div class="selected-game"><span class="selected-position">' + String(game.position).padStart(2, '0') + '</span><strong>' +
-        escapeHtml(details ? details.title : game.game_key) + '</strong><span class="selected-status">' +
-        (game.status === 'active' ? 'СЕЙЧАС' : 'В МАТЧЕ') + '</span></div>'
-    }).join('')
-    panel = '<section class="lobby-panel"><div class="eyebrow">MATCH READY</div><h2>СОСТАВ МАТЧА</h2>' +
-      '<p>Пять игр выбраны. Следующий этап — игровые экраны и подсчёт очков.</p><div class="selected-game-list">' + selectedCards + '</div></section>'
-  } else if (room.status === 'lobby') {
-    panel = '<section class="lobby-panel"><div class="eyebrow">WAITING FOR PLAYERS</div><h2>СОБИРАЕМ КОМАНДУ</h2>' +
-      '<p>Отправь код друзьям. Когда все будут готовы, HOST сможет начать матч.</p>' +
-      '<div class="lobby-actions">' +
-        '<button class="primary" id="toggle-ready">' + (me && me.is_ready ? 'Я ПОКА НЕ ГОТОВ' : 'Я ГОТОВ') + '<span>↗</span></button>' +
-        (isHost ? '<button class="secondary" id="start-voting" ' + (allReady ? '' : 'disabled') + '>Начать матч</button>' : '<span class="host-wait">ОЖИДАЕМ HOST</span>') +
-      '</div>' +
-      '<div class="ready-hint">' + (players.length < 2 ? 'Нужен хотя бы ещё один игрок.' : (allReady ? 'Все игроки готовы. Можно начинать!' : 'Нужно, чтобы все подключённые игроки нажали «Я готов».')) + '</div>' +
-    '</section>'
+    stagePanel = '<section class="host-panel"><div class="eyebrow">MATCH LINE-UP</div><h2>ПРОГРАММА МАТЧА</h2>' +
+      '<p class="panel-description">Пять игр выбраны. HOST управляет большим экраном; игроки отвечают со своих телефонов. Следующий этап — игровые экраны и механики.</p>' +
+      '<div class="selected-game-list">' + renderSelectedGames() + '</div></section>'
   } else {
-    panel = '<section class="lobby-panel"><div class="eyebrow">KOPAY GAMES</div><h2>МАТЧ ЗАВЕРШЁН</h2><p>Эта версия лобби уже умеет собирать игроков и формировать список игр. Сами мини-игры подключим следующим этапом.</p></section>'
+    stagePanel = '<section class="host-panel host-waiting"><div class="eyebrow">HOST CONTROL ROOM</div><h2>ТЫ — ВЕДУЩИЙ</h2>' +
+      '<p class="panel-description">Этот экран предназначен для телевизора или компьютера. Игроки подключаются со своих телефонов по коду комнаты.</p>' +
+      '<div class="host-stats"><div><strong>' + connected.length + '<small>/' + room.max_players + '</small></strong><span>ИГРОКОВ В СЕТИ</span></div>' +
+      '<div><strong>' + players.filter(function (player) { return player.is_ready }).length + '<small>/' + players.length + '</small></strong><span>ГОТОВЫ</span></div></div>' +
+      '<button class="primary host-main-action" id="start-voting" ' + (allReady ? '' : 'disabled') + '>Начать матч <span>↗</span></button>' +
+      '<div class="ready-hint">' + (players.length < 2 ? 'Ожидаем минимум двух игроков. HOST не занимает игровое место.' : (allReady ? 'Все игроки готовы. Можно запускать голосование.' : 'Попроси всех подключённых игроков нажать «Я готов».')) + '</div></section>'
   }
 
+  const showSettings = room.status === 'lobby'
+    ? buildTimingEditor(settings)
+    : '<section class="host-panel locked-settings"><div class="eyebrow">MATCH SETTINGS</div><h2>НАСТРОЙКИ ЗАФИКСИРОВАНЫ</h2><p class="panel-description">Продолжительность игр сохранена в текущем матче. Изменения будут доступны перед следующей игрой.</p></section>'
+
   app.innerHTML =
-    '<div class="noise"></div>' +
-    '<header class="topbar"><a class="brand" href="#" id="home-brand"><span class="brand-mark">K</span><span>KOPAY <i>GAMES</i></span></a>' +
-    '<div class="top-meta"><span class="live-dot"></span><span class="connection-state">ПОДКЛЮЧЕНИЕ...</span></div></header>' +
-    '<main class="room-main">' +
-      '<div class="room-heading"><div><div class="eyebrow">MULTIPLAYER LOBBY</div><h1>ТВОЯ <span>КОМАНДА.</span></h1></div>' +
-      '<button class="text-button" id="leave-room">' + (isHost && room.status !== 'closed' ? 'ЗАКРЫТЬ КОМНАТУ' : 'НА ГЛАВНУЮ') + '</button></div>' +
-      '<section class="room-code-panel"><div><div class="eyebrow">КОД КОМНАТЫ</div><div class="room-code">' + escapeHtml(room.code) + '</div><div class="room-code-hint">Поделись кодом с друзьями</div></div>' +
-      '<button class="secondary copy-code" id="copy-code">Копировать код</button></section>' +
-      '<div class="room-layout"><section class="players-panel"><div class="panel-heading"><h2>ИГРОКИ</h2><span>' + players.length + ' / ' + room.max_players + '</span></div>' +
-        '<div class="player-list">' + playerCards + '</div></section>' +
-        panel +
-      '</div>' +
-      '<div class="room-bottom"><span>КОМНАТА KOPAY GAMES</span><span>2—4 ИГРОКА</span></div>' +
-    '</main>'
+    '<div class="noise"></div><header class="topbar"><a class="brand" href="#" id="home-brand"><span class="brand-mark">K</span><span>KOPAY <i>GAMES</i></span></a>' +
+    '<div class="top-meta"><span class="live-dot"></span><span class="connection-state">ПОДКЛЮЧЕНИЕ...</span><span class="version">HOST SCREEN</span></div></header>' +
+    '<main class="host-main"><div class="host-heading"><div><div class="eyebrow">THE BIG SCREEN · HOST MODE</div><h1>ИГРАЙТЕ. <span>Я ВЕДУ.</span></h1></div>' +
+    '<button class="text-button" id="close-room">ЗАКРЫТЬ КОМНАТУ</button></div>' +
+    '<section class="host-room-code"><div><div class="eyebrow">КОД ДЛЯ ПОДКЛЮЧЕНИЯ</div><div class="host-code">' + escapeHtml(room.code) + '</div>' +
+    '<div class="host-room-caption">Ведущий: ' + escapeHtml(room.host_nickname || roomSession.nickname || 'HOST') + ' · Поделись кодом с друзьями</div></div>' +
+    '<div class="host-capacity"><strong>' + players.length + '<small> / ' + room.max_players + '</small></strong><span>ИГРОКОВ</span><button class="secondary copy-code" id="copy-code">Копировать код</button></div></section>' +
+    '<div class="host-layout"><section class="host-panel players-panel"><div class="panel-heading"><div><div class="eyebrow">PLAYER POD</div><h2>УЧАСТНИКИ</h2></div><span>' + connected.length + ' В СЕТИ</span></div>' +
+    '<div class="player-list">' + renderPlayerCards(players, null) + '</div><div class="host-identity"><span class="host-avatar">K</span><div><strong>' + escapeHtml(room.host_nickname || roomSession.nickname || 'HOST') + '</strong><small>HOST · БОЛЬШОЙ ЭКРАН · НЕ ИГРОК</small></div><badge class="host-online">ВЕДУЩИЙ</badge></div></section>' +
+    '<div class="host-stage-column">' + stagePanel + showSettings + '</div></div>' +
+    '<div class="room-bottom"><span>KOPAY GAMES · HOST SCREEN</span><span>ДО 4 ИГРОКОВ + HOST</span><span>V0.2</span></div></main>'
 
   document.querySelector('#home-brand').addEventListener('click', function (event) {
     event.preventDefault()
     handleLeaveRoom()
   })
+  document.querySelector('#close-room').addEventListener('click', handleLeaveRoom)
+  document.querySelector('#copy-code').addEventListener('click', copyRoomCode)
 
-  document.querySelector('#leave-room').addEventListener('click', handleLeaveRoom)
-  document.querySelector('#copy-code').addEventListener('click', async function () {
-    try {
-      await navigator.clipboard.writeText(room.code)
-      showToast('Код комнаты скопирован.', 'success')
-    } catch (error) {
-      showToast('Не удалось скопировать. Код: ' + room.code, 'error')
-    }
-  })
-
-  const readyButton = document.querySelector('#toggle-ready')
-  if (readyButton) {
-    readyButton.addEventListener('click', async function () {
-      readyButton.disabled = true
+  const saveButton = document.querySelector('#save-settings')
+  if (saveButton) {
+    saveButton.addEventListener('click', async function () {
+      saveButton.disabled = true
       try {
-        await setPlayerReady(roomSession.roomId, !(me && me.is_ready))
+        await updateRoomSettings(roomSession.roomId, collectTimingSettings())
         await refreshRoom()
         renderRoom()
+        showToast('Настройки времени сохранены.', 'success')
       } catch (error) {
-        showToast(error.message || 'Не удалось изменить готовность.', 'error')
-        readyButton.disabled = false
+        showToast(error.message || 'Не удалось сохранить настройки.', 'error')
+        saveButton.disabled = false
       }
     })
   }
@@ -352,40 +413,8 @@ function renderRoom() {
         await refreshRoom()
         renderRoom()
       } catch (error) {
-        showToast(error.message || 'Не удалось начать матч.', 'error')
+        showToast(error.message || 'Не удалось начать голосование.', 'error')
         startButton.disabled = false
-      }
-    })
-  }
-
-  app.querySelectorAll('[data-game-key]').forEach(function (button) {
-    button.addEventListener('click', function () {
-      const key = button.getAttribute('data-game-key')
-      const index = selectedVoteGames.indexOf(key)
-      if (index >= 0) {
-        selectedVoteGames.splice(index, 1)
-      } else if (selectedVoteGames.length < 5) {
-        selectedVoteGames.push(key)
-      } else {
-        showToast('Можно выбрать не больше пяти игр.', 'error')
-        return
-      }
-      renderRoom()
-    })
-  })
-
-  const submitVotesButton = document.querySelector('#submit-votes')
-  if (submitVotesButton) {
-    submitVotesButton.addEventListener('click', async function () {
-      submitVotesButton.disabled = true
-      try {
-        await submitGameVotes(match.id, selectedVoteGames)
-        await refreshRoom()
-        renderRoom()
-        showToast('Твой выбор сохранён.', 'success')
-      } catch (error) {
-        showToast(error.message || 'Не удалось отправить голос.', 'error')
-        submitVotesButton.disabled = false
       }
     })
   }
@@ -405,22 +434,126 @@ function renderRoom() {
       }
     })
   }
+
+  updateVisibleClock()
 }
 
-async function handleLeaveRoom() {
-  if (!roomSession) {
+function renderPlayerRoom() {
+  const room = roomSnapshot.room
+  const players = roomSnapshot.players
+  const me = players.find(function (player) { return player.id === roomSession.playerId })
+  if (!me) {
+    showToast('Твой игровой слот не найден. Попробуй подключиться заново.', 'error')
+    localStorage.removeItem(STORAGE_KEY)
+    roomSession = null
+    roomSnapshot = null
     renderHome()
     return
   }
 
+  const connected = players.filter(function (player) { return player.is_connected })
+  const hostSeen = room.host_last_seen_at && Date.now() - new Date(room.host_last_seen_at).getTime() < 90000
+  const match = roomSnapshot.match
+
+  let panel = ''
+  if (room.status === 'closed') {
+    panel = '<section class="lobby-panel"><div class="eyebrow">ROOM CLOSED</div><h2>КОМНАТА ЗАКРЫТА</h2><p>Ведущий завершил эту комнату.</p></section>'
+  } else if (match && match.status === 'voting') {
+    const voteCards = games.map(function (game) {
+      const chosen = selectedVoteGames.includes(game.key)
+      return '<button type="button" class="vote-card ' + game.color + (chosen ? ' chosen' : '') + '" data-game-key="' + game.key + '" aria-pressed="' + chosen + '">' +
+        '<span class="vote-card-number">' + game.n + ' / ' + game.type + '</span><span class="vote-card-icon">' + game.icon + '</span>' +
+        '<strong>' + game.title + '</strong><small>' + (chosen ? 'ВЫБРАНО' : 'НАЖМИ, ЧТОБЫ ВЫБРАТЬ') + '</small></button>'
+    }).join('')
+    panel = '<section class="lobby-panel voting-panel"><div class="eyebrow">PLAYER CONTROLLER</div><h2>ВЫБИРАЙ ИГРЫ</h2>' +
+      '<p>Выбери до пяти игр для сегодняшнего матча. HOST наблюдает за голосованием на большом экране.</p>' +
+      '<div class="vote-grid">' + voteCards + '</div><div class="vote-actions"><span class="vote-counter">ВЫБРАНО: ' + selectedVoteGames.length + ' / 5</span>' +
+      '<button class="primary" id="submit-votes" ' + (selectedVoteGames.length < 1 ? 'disabled' : '') + '>Отправить голос <span>↗</span></button></div>' +
+      (roomSnapshot.myVotes.length ? '<div class="vote-note">Твой голос сохранён. Можно изменить выбор и отправить заново.</div>' : '') + '</section>'
+  } else if (match && (match.status === 'in_progress' || match.status === 'finished')) {
+    panel = '<section class="lobby-panel"><div class="eyebrow">MATCH LINE-UP</div><h2>МАТЧ СКОРО НАЧНЁТСЯ</h2>' +
+      '<p>Пять игр выбраны. Следи за большим экраном HOST — игровые задания и таймеры появятся там.</p>' +
+      '<div class="selected-game-list">' + renderSelectedGames() + '</div></section>'
+  } else {
+    panel = '<section class="lobby-panel"><div class="eyebrow">PLAYER CONTROLLER</div><h2>' + (me.is_ready ? 'ТЫ ГОТОВ!' : 'ЖДЁМ СТАРТА') + '</h2>' +
+      '<p>Когда все участники будут готовы, ведущий запустит голосование. Игровое место занимает только твой телефон.</p>' +
+      '<div class="lobby-actions"><button class="primary" id="toggle-ready">' + (me.is_ready ? 'Снять готовность' : 'Я ГОТОВ') + '<span>↗</span></button></div>' +
+      '<div class="ready-hint">' + (players.length < 2 ? 'Нужны другие игроки.' : connected.length + ' / ' + room.max_players + ' игроков подключены.') + '</div></section>'
+  }
+
+  app.innerHTML =
+    '<div class="noise"></div><header class="topbar"><a class="brand" href="#" id="home-brand"><span class="brand-mark">K</span><span>KOPAY <i>GAMES</i></span></a>' +
+    '<div class="top-meta"><span class="live-dot"></span><span class="connection-state">ПОДКЛЮЧЕНИЕ...</span><span class="version">PLAYER</span></div></header>' +
+    '<main class="room-main player-main"><div class="room-heading"><div><div class="eyebrow">YOUR PLAYER CONTROLLER</div><h1>ТВОЯ <span>КОМАНДА.</span></h1></div>' +
+    '<button class="text-button" id="leave-room">ВЫЙТИ</button></div>' +
+    '<section class="host-presence"><div class="host-avatar">K</div><div><strong>HOST · ' + escapeHtml(room.host_nickname || 'Ведущий') + '</strong><small>БОЛЬШОЙ ЭКРАН · ' + (hostSeen ? 'В СЕТИ' : 'ПЕРЕПОДКЛЮЧАЕТСЯ') + '</small></div><span class="host-presence-dot ' + (hostSeen ? 'online' : '') + '"></span></section>' +
+    '<section class="room-code-panel player-room-code"><div><div class="eyebrow">КОД КОМНАТЫ</div><div class="room-code">' + escapeHtml(room.code) + '</div></div>' +
+    '<div class="player-count-label">' + players.length + ' / ' + room.max_players + ' ИГРОКОВ</div></section>' +
+    '<div class="room-layout"><section class="players-panel"><div class="panel-heading"><h2>ИГРОКИ</h2><span>' + players.length + ' / ' + room.max_players + '</span></div>' +
+    '<div class="player-list">' + renderPlayerCards(players, roomSession.playerId) + '</div></section>' + panel + '</div>' +
+    '<div class="room-bottom"><span>KOPAY GAMES · PLAYER CONTROLLER</span><span>ТВОЁ УСТРОЙСТВО — ПУЛЬТ</span></div></main>'
+
+  document.querySelector('#home-brand').addEventListener('click', function (event) { event.preventDefault(); handleLeaveRoom() })
+  document.querySelector('#leave-room').addEventListener('click', handleLeaveRoom)
+  document.querySelectorAll('[data-game-key]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      const key = button.getAttribute('data-game-key')
+      const index = selectedVoteGames.indexOf(key)
+      if (index >= 0) selectedVoteGames.splice(index, 1)
+      else if (selectedVoteGames.length < 5) selectedVoteGames.push(key)
+      else { showToast('Можно выбрать не больше пяти игр.', 'error'); return }
+      renderRoom()
+    })
+  })
+
+  const readyButton = document.querySelector('#toggle-ready')
+  if (readyButton) {
+    readyButton.addEventListener('click', async function () {
+      readyButton.disabled = true
+      try {
+        await setPlayerReady(roomSession.roomId, !me.is_ready)
+        await refreshRoom()
+        renderRoom()
+      } catch (error) {
+        showToast(error.message || 'Не удалось изменить готовность.', 'error')
+        readyButton.disabled = false
+      }
+    })
+  }
+
+  const submitVotesButton = document.querySelector('#submit-votes')
+  if (submitVotesButton) {
+    submitVotesButton.addEventListener('click', async function () {
+      submitVotesButton.disabled = true
+      try {
+        await submitGameVotes(match.id, selectedVoteGames)
+        await refreshRoom()
+        renderRoom()
+        showToast('Твой выбор сохранён.', 'success')
+      } catch (error) {
+        showToast(error.message || 'Не удалось отправить голос.', 'error')
+        submitVotesButton.disabled = false
+      }
+    })
+  }
+}
+
+async function copyRoomCode() {
+  try {
+    await navigator.clipboard.writeText(roomSnapshot.room.code)
+    showToast('Код комнаты скопирован.', 'success')
+  } catch (error) {
+    showToast('Не удалось скопировать. Код: ' + roomSnapshot.room.code, 'error')
+  }
+}
+
+async function handleLeaveRoom() {
+  if (!roomSession) { renderHome(); return }
   const session = roomSession
   stopRoomServices()
   try {
-    if (session.isHost) {
-      await closeRoom(session.roomId)
-    } else {
-      await leaveRoom(session.roomId)
-    }
+    if (session.role === 'host') await closeRoom(session.roomId)
+    else await leaveRoom(session.roomId)
   } catch (error) {
     showToast(error.message || 'Не удалось завершить выход из комнаты.', 'error')
     startRoomServices()
@@ -436,14 +569,19 @@ async function handleLeaveRoom() {
 
 async function restoreSavedRoom() {
   const saved = localStorage.getItem(STORAGE_KEY)
-  if (!saved) {
-    renderHome()
-    return
-  }
+  if (!saved) { renderHome(); return }
 
   try {
     await signInAsGuest()
-    roomSession = JSON.parse(saved)
+    const parsed = JSON.parse(saved)
+    // Migrate old browser sessions where HOST was stored as a player.
+    roomSession = {
+      roomId: parsed.roomId,
+      playerId: parsed.role === 'host' || parsed.isHost ? null : parsed.playerId,
+      role: parsed.role === 'host' || parsed.isHost ? 'host' : 'player',
+      nickname: parsed.nickname || ''
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
     await refreshRoom()
     if (roomSnapshot.room.status === 'closed') {
       localStorage.removeItem(STORAGE_KEY)
@@ -459,7 +597,7 @@ async function restoreSavedRoom() {
     roomSession = null
     roomSnapshot = null
     renderHome()
-    showToast('Не удалось восстановить прошлую комнату. Можно создать новую.', 'error')
+    showToast('Не удалось восстановить прошлую комнату. Создай новую.', 'error')
   }
 }
 

@@ -188,6 +188,7 @@ set search_path = public, auth, pg_temp
 as $$
 declare
   v_games jsonb := p_settings -> 'game_durations';
+  v_game_count integer;
   v_key text;
   v_field text;
   v_value text;
@@ -209,7 +210,10 @@ begin
     raise exception 'Invalid game timing settings';
   end if;
 
-  if jsonb_object_length(v_games) <> 6
+  select count(*) into v_game_count
+  from jsonb_object_keys(v_games);
+
+  if v_game_count <> 6
      or not (v_games ?& array[
        'funny-answers', 'draw-guess', 'bluff-master',
        'quiz-chaos', 'what-would-you-do', 'reaction-battle'

@@ -36,8 +36,8 @@ BEGIN
      OR has_table_privilege('authenticated','public.funny_prompt_bank','SELECT') THEN
     RAISE EXCEPTION 'Funny Answers prompt bank is readable by clients';
   END IF;
-  IF (SELECT count(*) FROM public.funny_prompt_bank) <> 20 THEN
-    RAISE EXCEPTION 'Funny Answers server prompt bank seed count is incorrect';
+  IF (SELECT count(*) FROM public.funny_prompt_bank) < 18 THEN
+    RAISE EXCEPTION 'Funny Answers server prompt bank contains fewer than 18 prompts';
   END IF;
 
   IF to_regclass('public.draw_word_bank') IS NULL

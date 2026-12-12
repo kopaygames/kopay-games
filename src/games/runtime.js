@@ -256,9 +256,14 @@ function renderQuizHost(snapshot) {
     const progress = snapshot.currentGame.phase_key === 'question'
       ? '<div class="game-public-note">ОТВЕТОВ ПОЛУЧЕНО: ' + answerProgress + ' / ' + snapshot.players.length + '</div>'
       : ''
-    return '<div class="quiz-live-board"><div class="quiz-question-top"><span>ВОПРОС ' + questionNo + '</span>' +
+    const kind = state.question_type === 'true-false' ? 'ПРАВДА / ЛОЖЬ'
+      : state.question_type === 'visual' ? 'ВИЗУАЛЬНАЯ ЗАГАДКА' : 'ВОПРОС НА ЗНАНИЯ'
+    const visual = state.visual_prompt
+      ? '<div class="quiz-visual-prompt" aria-label="Визуальная подсказка">' + h(state.visual_prompt) + '</div>'
+      : ''
+    return '<div class="quiz-live-board"><div class="quiz-question-top"><span>ВОПРОС ' + questionNo + ' · ' + kind + '</span>' +
       (state.is_bonus ? '<strong>2× ХАОС</strong>' : '<em>БИП-БИП!</em>') + '</div><h2>' + h(state.question || '') + '</h2>' +
-      '<div class="quiz-options-grid">' + options + '</div>' + progress +
+      visual + '<div class="quiz-options-grid">' + options + '</div>' + progress +
       (snapshot.currentGame.phase_key === 'question-reveal' && q ? '<div class="quiz-correct-answer">ПРАВИЛЬНО: ' + h(q.options[Number(state.correct_option)]) + '<p>' + h(state.revealed_explanation || '') + '</p></div>' : '') +
       '</div>'
   }
@@ -485,9 +490,14 @@ function renderPlayerQuiz(snapshot, session, me) {
   const round = Number(state.round_no || 0)
   const answer = entryFor(snapshot, round, session.playerId, 'quiz-answer')
   if (snapshot.currentGame.phase_key === 'question') {
-    if (answer) return '<div class="game-player-wait"><h2>Ответ принят!</h2><p>' + (answer.payload.is_correct ? 'Бип уже засчитал правильность.' : 'Дождись раскрытия ответа.') + '</p></div>'
-    return '<div class="game-player-task quiz-player-task"><span>ВОПРОС ' + round + (state.is_bonus ? ' · 2× ХАОС' : '') + '</span><h2>' + h(state.question || '') + '</h2>' +
-      renderChoiceButtons(state.options || [], 'quiz-answer', 'choice') + '<p>Ответ можно изменить до окончания времени.</p></div>'
+    if (answer) return '<div class="game-player-wait"><h2>Ответ принят!</h2><p>Бип записал твой вариант. Дождись раскрытия ответа.</p></div>'
+    const kind = state.question_type === 'true-false' ? 'ПРАВДА / ЛОЖЬ'
+      : state.question_type === 'visual' ? 'ВИЗУАЛЬНАЯ ЗАГАДКА' : 'ВОПРОС НА ЗНАНИЯ'
+    const visual = state.visual_prompt
+      ? '<div class="quiz-visual-prompt" aria-label="Визуальная подсказка">' + h(state.visual_prompt) + '</div>'
+      : ''
+    return '<div class="game-player-task quiz-player-task"><span>ВОПРОС ' + round + ' · ' + kind + (state.is_bonus ? ' · 2× ХАОС' : '') + '</span><h2>' + h(state.question || '') + '</h2>' +
+      visual + renderChoiceButtons(state.options || [], 'quiz-answer', 'choice') + '<p>Ответ можно изменить до окончания времени.</p></div>'
   }
   if (snapshot.currentGame.phase_key === 'question-reveal') {
     return '<div class="game-player-wait"><h2>' + (answer && answer.payload.is_correct ? 'Верно! +' + (state.is_bonus ? 200 : 100) : 'Ответ раскрыт') + '</h2><p>' + h(state.revealed_explanation || '') + '</p></div>'
@@ -666,6 +676,8 @@ function startRoundData(snapshot) {
         round_total: Number(game.settings && game.settings.question_count || 10),
         question_id: question.id,
         question: question.question,
+        question_type: question.question_type || 'multiple-choice',
+        visual_prompt: question.visual_prompt || null,
         options: question.options,
         is_bonus: questionNo % 5 === 0,
         category: question.category,

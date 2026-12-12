@@ -104,7 +104,7 @@ function openRoomModal(mode) {
     '<div class="modal" id="room-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">' +
       '<form class="modal-box room-form" id="room-form">' +
         '<button class="close" type="button" id="close-modal" aria-label="Закрыть">×</button>' +
-        '<div class="eyebrow">LET\\'S PLAY</div>' +
+        '<div class="eyebrow">LET\'S PLAY</div>' +
         '<h2 id="modal-title">' + (isJoin ? 'ВОЙТИ В КОМНАТУ' : 'СОЗДАТЬ КОМНАТУ') + '</h2>' +
         '<p>' + (isJoin ? 'Введи код комнаты, который показал HOST.' : 'Придумай никнейм. Друзья подключатся по коду.') + '</p>' +
         '<label class="field-label">ТВОЙ НИКНЕЙМ<input name="nickname" class="field-input" maxlength="20" autocomplete="nickname" placeholder="Например, KOPAY" required /></label>' +

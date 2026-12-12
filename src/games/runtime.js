@@ -3,6 +3,7 @@ import {
   hostSetGamePhase,
   hostAutoSelectArtistWord,
   hostAutoSelectHeroChoice,
+  hostPickFunnyPrompt,
   hostPickAdultFunnyPrompt,
   hostPickAdultWhatScenario,
   hostPauseMatchGame,
@@ -21,7 +22,6 @@ import {
 import { getGameDefinition } from './catalog.js'
 import {
   FUNNY_CATEGORIES,
-  FUNNY_PROMPTS,
   DRAW_WORD_META,
   BLUFF_FACTS,
   QUIZ_QUESTIONS,
@@ -183,7 +183,6 @@ function renderFunnyHost(snapshot) {
   const round = Number(state.round_no || 0)
   const judge = (snapshot.players || []).find((player) => player.id === state.judge_player_id)
   const cards = snapshot.funnyVoteCards || state.vote_cards || []
-  const prompt = FUNNY_PROMPTS.find((item) => item.id === state.prompt_id)
   const answersCount = Number(state.answer_count || entriesFor(snapshot, round, 'answer').length)
   const cardsHtml = cards.map((card, index) =>
     '<div class="funny-answer-card"><span>' + String.fromCharCode(65 + index) + '</span><p>' + h(card.text) + '</p></div>'
@@ -590,16 +589,6 @@ function usedContent(state) {
   return Array.isArray(state.used_content_ids) ? state.used_content_ids : []
 }
 
-function pickFunnyPrompt(category, state, snapshot) {
-  const adult = snapshot.room.settings && snapshot.room.settings.content_mode === '18plus'
-  return pickRandom(FUNNY_PROMPTS, 1, (item) =>
-    item.category === category &&
-    !usedContent(state).includes(item.id) &&
-    (item.ageMode === 'all' || adult)
-  )[0] || pickRandom(FUNNY_PROMPTS, 1, (item) =>
-    !usedContent(state).includes(item.id) && (item.ageMode === 'all' || adult)
-  )[0] || FUNNY_PROMPTS[0]
-}
 
 function startRoundData(snapshot) {
   const game = snapshot.currentGame
@@ -910,7 +899,10 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
       }
     }
 
-    if (!prompt) prompt = pickFunnyPrompt(state.category, state, snapshot)
+    if (!prompt) {
+      prompt = await hostPickFunnyPrompt(game.id,Number(state.round_no || 1),state.category,usedContent(state))
+    }
+    if (!prompt || !prompt.id || !prompt.question) throw new Error('Не удалось получить задание для раунда.')
 
     const nextState = Object.assign({}, state, {
       used_content_ids: [...usedContent(state), prompt.id],
@@ -925,9 +917,6 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     return
   }
   if (action === 'prepare-funny-vote') {
-    const prompt = state.prompt_is_adult
-      ? null
-      : (FUNNY_PROMPTS.find((item) => item.id === state.prompt_id) || FUNNY_PROMPTS[0])
     const nextState = Object.assign({}, state, { stage:'vote', vote_cards_ready:false })
     // Close answer submissions before building the anonymous deck. The phase
     // update locks the same match_games row as player submissions.
@@ -935,7 +924,7 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     const prepared = await hostPrepareFunnyCards(
       game.id,
       Number(state.round_no || 1),
-      prompt ? prompt.decoys : []
+      []
     )
     if (prepared.no_answers) {
       const noAnswer = Object.assign({}, nextState, {

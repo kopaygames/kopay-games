@@ -20,6 +20,14 @@ The read-only production preflight reported:
 
 The expanded read-only inventory also captures indexes (including unique predicates), table/sequence grants, custom enum/domain types, views/materialized views, and installed extensions. Review the complete output before a production write. Do not infer missing columns, constraints, grants, or dependencies from this summary alone.
 
+## Player presence recovery added in migration 006
+
+Migration `202612120006_reliable_player_presence.sql` updates `heartbeat_room(uuid)` so that an authorized HOST or player heartbeat also marks other players in that room disconnected when their last heartbeat is older than 90 seconds. It clears their ready flag but preserves their player rows and all match/vote data. The caller is authorized before any other participant's presence is changed.
+
+The browser also makes a best-effort `leave_room` call when a player tab is being closed or navigated away from. This is not treated as guaranteed delivery; the server-side 90-second timeout is the fallback. A returning player heartbeat restores their connected status.
+
+This is a new migration and has not been applied to production. Review the existing production `heartbeat_room` function body and permissions before preparing any production-specific application plan.
+
 ## Changes already made to the migration chain
 
 Migration `202612120004_host_screen_and_game_settings.sql` now:

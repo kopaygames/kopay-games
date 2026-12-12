@@ -508,9 +508,16 @@ begin
     p_payload := v_secret;
   end if;
 
-  if p_entry_key in ('answer','story','guess')
-     and not public.game_text_is_clean(coalesce(p_payload ->> 'text','')) then
-    raise exception 'Нецензурная лексика запрещена. Попробуй другую формулировку.';
+  if p_entry_key in ('answer','story','guess') then
+    v_text := btrim(coalesce(p_payload ->> 'text',''));
+    if p_entry_key='answer' and char_length(v_text) not between 1 and 160 then
+      raise exception 'Ответ должен содержать от 1 до 160 символов';
+    elsif p_entry_key='story' and char_length(v_text) not between 1 and 280 then
+      raise exception 'История должна содержать от 1 до 280 символов';
+    end if;
+    if not public.game_text_is_clean(v_text) then
+      raise exception 'Нецензурная лексика запрещена. Попробуй другую формулировку.';
+    end if;
   end if;
 
   if p_entry_key = 'guess' then
@@ -651,16 +658,6 @@ begin
       raise exception 'Choose one of the available options';
     end if;
 
-    if p_entry_key = 'hero-choice'
-       and exists (
-         select 1 from public.game_entries
-         where match_game_id=p_match_game_id
-           and round_no=p_round_no
-           and player_id=v_player_id
-           and entry_key='hero-choice'
-       ) then
-      return jsonb_build_object('already_submitted',true);
-    end if;
   end if;
 
   if p_entry_key = 'reaction-result' then
@@ -684,9 +681,14 @@ begin
       raise exception 'A false start cannot have a reaction time';
     end if;
 
-    if not coalesce((p_payload ->> 'false_start')::boolean,false)
-       and coalesce((p_payload ->> 'reaction_ms')::integer,-1) < 0 then
-      raise exception 'Invalid reaction time';
+    if coalesce((p_payload ->> 'false_start')::boolean,false) then
+      if p_payload ->> 'reaction_ms' is not null then
+        raise exception 'A false start cannot have a reaction time';
+      end if;
+    else
+      if coalesce((p_payload ->> 'reaction_ms')::integer,-1) not between 0 and 300000 then
+        raise exception 'Invalid reaction time';
+      end if;
     end if;
   end if;
 
@@ -701,8 +703,1170 @@ begin
       raise exception 'Quiz answer key was not prepared by HOST';
     end if;
 
-    v_correct := lower(btrim(coalesce(p_payload ->> 'choice',''))) =
-      lower(btrim(coalesce(v_secret ->> 'correct_option','')));
+    if coalesce(p_payload ->> 'choice','') !~ '^[0-3]
+
+    p_payload := p_payload || jsonb_build_object('is_correct',v_correct);
+  end if;
+
+  if p_entry_key = 'judge-vote' then
+    select payload -> 'cards' into v_secret
+    from public.game_secrets
+    where match_game_id = p_match_game_id
+      and round_no = p_round_no
+      and secret_key = 'funny-cards';
+    if not exists (
+      select 1
+      from jsonb_array_elements(coalesce(v_secret,'[]'::jsonb)) card
+      where card ->> 'token' = p_payload ->> 'card_token'
+    ) then
+      raise exception 'This answer card is no longer available';
+    end if;
+  end if;
+
+  if p_entry_key = 'ballot' then
+    if coalesce(p_payload ->> 'choice','') not in ('truth','bluff') then
+      raise exception 'Choose truth or bluff';
+    end if;
+  end if;
+
+  insert into public.game_entries (
+    match_game_id, round_no, player_id, entry_key, payload, submitted_at, updated_at
+  )
+  values (
+    p_match_game_id, p_round_no, v_player_id, p_entry_key, p_payload, v_now, v_now
+  )
+  on conflict (match_game_id, round_no, player_id, entry_key)
+  do update set
+    payload = excluded.payload,
+    updated_at = excluded.updated_at
+  returning id into v_entry_id;
+
+  -- Update only non-secret counters/flags used by the shared host UI.
+  if p_entry_key = 'category-choice' then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object(
+      'category', p_payload ->> 'category',
+      'category_choice_submitted', true
+    )
+    where id = p_match_game_id;
+  elsif p_entry_key = 'secret-word' then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object('word_ready', true)
+    where id = p_match_game_id;
+  elsif p_entry_key = 'hero-choice' then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object('hero_choice_submitted', true)
+    where id = p_match_game_id;
+  elsif p_entry_key = 'story' then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object('story_submitted', true)
+    where id = p_match_game_id;
+  elsif p_entry_key = 'answer' then
+    update public.match_games
+    set public_state = jsonb_set(
+      public_state,
+      '{answer_count}',
+      to_jsonb((
+        select count(*) from public.game_entries
+        where match_game_id = p_match_game_id
+          and round_no = p_round_no
+          and entry_key = 'answer'
+      )),
+      true
+    )
+    where id = p_match_game_id;
+  end if;
+
+  return jsonb_build_object(
+    'entry_id', v_entry_id,
+    'received_at', v_now,
+    'is_correct', v_correct
+  );
+end;
+$$;
+
+-- Store a quiz answer key in a host-only table; players cannot query it.
+create or replace function public.host_set_game_secret(
+  p_match_game_id uuid,
+  p_round_no integer,
+  p_secret_key text,
+  p_payload jsonb
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room_id uuid;
+begin
+  select m.room_id into v_room_id
+  from public.match_games mg
+  join public.matches m on m.id = mg.match_id
+  where mg.id = p_match_game_id;
+
+  if not found or not public.is_room_host(v_room_id) then
+    raise exception 'Only the HOST can set private game data';
+  end if;
+
+  if p_secret_key not in ('quiz-answer','bluff-fact')
+     or p_round_no not between 1 and 100
+     or jsonb_typeof(p_payload) <> 'object' then
+    raise exception 'Invalid private game data';
+  end if;
+
+  insert into public.game_secrets(match_game_id, round_no, secret_key, payload)
+  values (p_match_game_id, p_round_no, p_secret_key, p_payload)
+  on conflict (match_game_id, round_no, secret_key)
+  do update set payload = excluded.payload;
+end;
+$$;
+
+-- Prepare anonymous funny-answer cards. Card tokens are public; ownership stays
+-- in game_entries until the HOST reveals the round.
+create or replace function public.host_prepare_funny_cards(
+  p_match_game_id uuid,
+  p_round_no integer,
+  p_decoys text[]
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room_id uuid;
+  v_player_count integer;
+  v_real_count integer;
+  v_cards jsonb := '[]'::jsonb;
+  v_entry record;
+  v_token uuid;
+  v_needed integer;
+  v_index integer;
+  v_decoy text;
+begin
+  select m.room_id into v_room_id
+  from public.match_games mg
+  join public.matches m on m.id = mg.match_id
+  where mg.id = p_match_game_id
+    and mg.game_key = 'funny-answers';
+
+  if not found or not public.is_room_host(v_room_id) then
+    raise exception 'Only the HOST can prepare anonymous answer cards';
+  end if;
+
+  if coalesce(array_length(p_decoys,1),0) < 1 then
+    raise exception 'At least one decoy answer is required';
+  end if;
+
+  select count(*) into v_player_count
+  from public.players where room_id = v_room_id;
+
+  select count(*) into v_real_count
+  from public.game_entries
+  where match_game_id = p_match_game_id
+    and round_no = p_round_no
+    and entry_key = 'answer'
+    and char_length(btrim(coalesce(payload ->> 'text',''))) > 0;
+
+  if v_real_count = 0 then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object(
+      'no_answers', true,
+      'vote_cards_ready', false,
+      'vote_card_count', 0
+    )
+    where id = p_match_game_id;
+    return jsonb_build_object('no_answers', true, 'card_count', 0);
+  end if;
+
+  for v_entry in
+    select id, payload ->> 'text' as answer_text
+    from public.game_entries
+    where match_game_id = p_match_game_id
+      and round_no = p_round_no
+      and entry_key = 'answer'
+      and char_length(btrim(coalesce(payload ->> 'text',''))) > 0
+    order by random()
+  loop
+    v_token := gen_random_uuid();
+    update public.game_entries set card_token = v_token where id = v_entry.id;
+    v_cards := v_cards || jsonb_build_array(jsonb_build_object(
+      'token', v_token,
+      'text', v_entry.answer_text,
+      'kind', 'player'
+    ));
+  end loop;
+
+  v_needed := greatest(1, v_player_count - jsonb_array_length(v_cards));
+  for v_index in 1..v_needed loop
+    v_decoy := p_decoys[1 + floor(random() * array_length(p_decoys,1))::integer];
+    v_cards := v_cards || jsonb_build_array(jsonb_build_object(
+      'token', gen_random_uuid(),
+      'text', v_decoy,
+      'kind', 'decoy'
+    ));
+  end loop;
+
+  insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
+  values(p_match_game_id,p_round_no,'funny-cards',jsonb_build_object('cards',v_cards))
+  on conflict(match_game_id,round_no,secret_key) do update set payload=excluded.payload;
+
+  update public.match_games
+  set public_state = public_state || jsonb_build_object(
+    'vote_cards_ready', true,
+    'vote_card_count', jsonb_array_length(v_cards)
+  )
+  where id = p_match_game_id;
+
+  return jsonb_build_object(
+    'card_count', jsonb_array_length(v_cards)
+  );
+end;
+$$;
+
+create or replace function public.get_funny_vote_cards(p_match_game_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room uuid;
+  v_judge uuid;
+  v_player uuid;
+  v_cards jsonb;
+begin
+  select m.room_id,(mg.public_state ->> 'judge_player_id')::uuid
+  into v_room,v_judge
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='funny-answers';
+  if not found then raise exception 'Funny Answers game not found'; end if;
+
+  select id into v_player from public.players
+  where room_id=v_room and user_id=auth.uid();
+
+  if not public.is_room_host(v_room) and (v_player is null or v_player <> v_judge) then
+    raise exception 'Only HOST or the current judge can see anonymous cards';
+  end if;
+
+  select payload -> 'cards' into v_cards
+  from public.game_secrets
+  where match_game_id=p_match_game_id
+    and round_no = (select (public_state ->> 'round_no')::integer from public.match_games where id=p_match_game_id)
+    and secret_key='funny-cards';
+
+  return coalesce(v_cards,'[]'::jsonb);
+end;
+$$;
+
+create or replace function public.host_reveal_game_round(
+  p_match_game_id uuid,
+  p_round_no integer
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room_id uuid;
+  v_game_key text;
+  v_count integer;
+  v_selected_token uuid;
+  v_cards jsonb;
+  v_judge_id uuid;
+  v_auto_selected boolean := false;
+begin
+  select mg.game_key, m.room_id, (mg.public_state ->> 'judge_player_id')::uuid
+  into v_game_key, v_room_id, v_judge_id
+  from public.match_games mg
+  join public.matches m on m.id = mg.match_id
+  where mg.id = p_match_game_id;
+
+  if not found or not public.is_room_host(v_room_id) then
+    raise exception 'Only the HOST can reveal a game round';
+  end if;
+
+  update public.game_entries
+  set is_revealed = true,
+      updated_at = now()
+  where match_game_id = p_match_game_id
+    and round_no = p_round_no
+    and is_revealed = false;
+
+  get diagnostics v_count = row_count;
+
+  if v_game_key = 'funny-answers' then
+    select payload -> 'cards' into v_cards
+    from public.game_secrets
+    where match_game_id=p_match_game_id
+      and round_no=p_round_no
+      and secret_key='funny-cards';
+
+    if not exists (
+      select 1 from public.game_entries
+      where match_game_id=p_match_game_id
+        and round_no=p_round_no
+        and entry_key='judge-vote'
+    ) then
+      select (card ->> 'token')::uuid into v_selected_token
+      from jsonb_array_elements(coalesce(v_cards,'[]'::jsonb)) card
+      order by random() limit 1;
+
+      if v_selected_token is not null and v_judge_id is not null then
+        insert into public.game_entries(
+          match_game_id,round_no,player_id,entry_key,payload,is_revealed
+        )
+        values(
+          p_match_game_id,p_round_no,v_judge_id,'judge-vote',
+          jsonb_build_object('card_token',v_selected_token,'auto_selected',true),
+          true
+        )
+        on conflict(match_game_id,round_no,player_id,entry_key) do nothing;
+        v_auto_selected := true;
+      end if;
+    else
+      select (ge.payload ->> 'card_token')::uuid into v_selected_token
+      from public.game_entries ge
+      where ge.match_game_id=p_match_game_id
+        and ge.round_no=p_round_no
+        and ge.entry_key='judge-vote'
+      limit 1;
+    end if;
+
+    update public.match_games
+    set public_state = public_state || jsonb_build_object(
+      'selected_card_token', v_selected_token,
+      'auto_selected', v_auto_selected,
+      'vote_cards', coalesce(v_cards,'[]'::jsonb)
+    )
+    where id=p_match_game_id;
+  end if;
+
+  update public.match_games
+  set public_state = jsonb_set(public_state, '{round_revealed}', 'true'::jsonb, true)
+  where id = p_match_game_id;
+
+  -- Publish factual answers only after the round has been revealed.
+  update public.match_games mg
+  set public_state = mg.public_state || jsonb_build_object(
+    'correct_option', (gs.payload ->> 'correct_option')::integer,
+    'revealed_explanation', gs.payload ->> 'explanation'
+  )
+  from public.game_secrets gs
+  where mg.id = p_match_game_id
+    and gs.match_game_id = p_match_game_id
+    and gs.round_no = p_round_no
+    and gs.secret_key = 'quiz-answer';
+
+  update public.match_games mg
+  set public_state = mg.public_state || jsonb_build_object('revealed_fact', gs.payload)
+  from public.game_secrets gs
+  where mg.id = p_match_game_id
+    and gs.match_game_id = p_match_game_id
+    and gs.round_no = p_round_no
+    and gs.secret_key = 'bluff-fact';
+
+  return v_count;
+end;
+$$;
+
+-- Finalize one mini-game, calculate MATCH POINTS from the internal score table,
+-- and persist both score systems in one transaction.
+create or replace function public.host_finish_match_game(
+  p_match_game_id uuid,
+  p_results jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room_id uuid;
+  v_match_id uuid;
+  v_game_key text;
+  v_player_count integer;
+  v_player record;
+  v_points integer;
+  v_round integer;
+  v_rounds integer;
+  v_count integer;
+  v_role text;
+  v_storyteller_id uuid;
+  v_hero_id uuid;
+  v_hero_choice text;
+  v_results jsonb := '[]'::jsonb;
+begin
+  select m.room_id, m.id, mg.game_key,
+         greatest(
+           coalesce((mg.public_state ->> 'round_no')::integer,0),
+           coalesce((
+             select max(ge.round_no) from public.game_entries ge
+             where ge.match_game_id=mg.id
+           ),0)
+         )
+  into v_room_id, v_match_id, v_game_key, v_rounds
+  from public.match_games mg
+  join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id
+    and m.status='in_progress'
+  for update of mg;
+
+  if not found or not public.is_room_host(v_room_id) then
+    raise exception 'Only the HOST can finalize a mini-game';
+  end if;
+
+  select count(*) into v_player_count
+  from public.players
+  where room_id=v_room_id;
+
+  -- Compute the authoritative score for every player from submitted entries.
+  for v_player in
+    select p.id
+    from public.players p
+    where p.room_id=v_room_id
+    order by p.joined_at
+  loop
+    v_points := 0;
+
+    if v_game_key='funny-answers' then
+      select coalesce(count(*)*2,0)::integer into v_points
+      from public.game_entries answer_entry
+      join public.game_entries judge_entry
+        on judge_entry.match_game_id=answer_entry.match_game_id
+       and judge_entry.round_no=answer_entry.round_no
+       and judge_entry.entry_key='judge-vote'
+       and judge_entry.payload ->> 'card_token'=answer_entry.card_token::text
+      where answer_entry.match_game_id=p_match_game_id
+        and answer_entry.player_id=v_player.id
+        and answer_entry.entry_key='answer'
+        and answer_entry.card_token is not null;
+
+    elsif v_game_key='draw-guess' then
+      select coalesce(sum(
+        case
+          when coalesce((guess_entry.payload ->> 'is_correct')::boolean,false) then
+            case coalesce((guess_entry.payload ->> 'place')::integer,0)
+              when 1 then 3 when 2 then 2 when 3 then 1 else 0
+            end
+          else 0
+        end
+      ),0)::integer into v_points
+      from public.game_entries guess_entry
+      where guess_entry.match_game_id=p_match_game_id
+        and guess_entry.player_id=v_player.id
+        and guess_entry.entry_key='guess';
+
+      select v_points + coalesce(sum(round_guesses.correct_count),0)::integer
+      into v_points
+      from (
+        select artist_entry.round_no, count(guess_entry.id)::integer as correct_count
+        from public.game_entries artist_entry
+        left join public.game_entries guess_entry
+          on guess_entry.match_game_id=artist_entry.match_game_id
+         and guess_entry.round_no=artist_entry.round_no
+         and guess_entry.entry_key='guess'
+         and coalesce((guess_entry.payload ->> 'is_correct')::boolean,false)
+        where artist_entry.match_game_id=p_match_game_id
+          and artist_entry.player_id=v_player.id
+          and artist_entry.entry_key='secret-word'
+        group by artist_entry.round_no
+      ) round_guesses;
+
+    elsif v_game_key='bluff-master' then
+      for v_round in
+        select role_entry.round_no
+        from public.game_entries role_entry
+        where role_entry.match_game_id=p_match_game_id
+          and role_entry.entry_key='private-role'
+      loop
+        select role_entry.payload ->> 'role', role_entry.player_id
+        into v_role, v_storyteller_id
+        from public.game_entries role_entry
+        where role_entry.match_game_id=p_match_game_id
+          and role_entry.round_no=v_round
+          and role_entry.entry_key='private-role'
+        limit 1;
+
+        if v_player.id=v_storyteller_id then
+          select count(*)::integer into v_count
+          from public.game_entries ballot_entry
+          where ballot_entry.match_game_id=p_match_game_id
+            and ballot_entry.round_no=v_round
+            and ballot_entry.entry_key='ballot'
+            and ballot_entry.payload ->> 'choice' = 'truth';
+          v_points := v_points + coalesce(v_count,0);
+        else
+          select count(*)*2 into v_count
+          from public.game_entries ballot_entry
+          where ballot_entry.match_game_id=p_match_game_id
+            and ballot_entry.round_no=v_round
+            and ballot_entry.player_id=v_player.id
+            and ballot_entry.entry_key='ballot'
+            and ballot_entry.payload ->> 'choice'=v_role;
+          v_points := v_points + coalesce(v_count,0);
+        end if;
+      end loop;
+
+    elsif v_game_key='quiz-chaos' then
+      select coalesce(sum(
+        case
+          when coalesce((quiz_entry.payload ->> 'is_correct')::boolean,false) then
+            case when quiz_entry.round_no % 5=0 then 200 else 100 end
+          else 0
+        end
+      ),0)::integer into v_points
+      from public.game_entries quiz_entry
+      where quiz_entry.match_game_id=p_match_game_id
+        and quiz_entry.player_id=v_player.id
+        and quiz_entry.entry_key='quiz-answer';
+
+    elsif v_game_key='what-would-you-do' then
+      for v_round in
+        select hero_entry.round_no
+        from public.game_entries hero_entry
+        where hero_entry.match_game_id=p_match_game_id
+          and hero_entry.entry_key='hero-choice'
+      loop
+        select hero_entry.player_id,hero_entry.payload ->> 'choice'
+        into v_hero_id,v_hero_choice
+        from public.game_entries hero_entry
+        where hero_entry.match_game_id=p_match_game_id
+          and hero_entry.round_no=v_round
+          and hero_entry.entry_key='hero-choice'
+        limit 1;
+
+        if v_player.id=v_hero_id then
+          select count(*)::integer into v_count
+          from public.game_entries prediction_entry
+          where prediction_entry.match_game_id=p_match_game_id
+            and prediction_entry.round_no=v_round
+            and prediction_entry.entry_key='prediction'
+            and prediction_entry.payload ->> 'choice'=v_hero_choice;
+          v_points := v_points + coalesce(v_count,0);
+        else
+          select count(*)*2 into v_count
+          from public.game_entries prediction_entry
+          where prediction_entry.match_game_id=p_match_game_id
+            and prediction_entry.round_no=v_round
+            and prediction_entry.player_id=v_player.id
+            and prediction_entry.entry_key='prediction'
+            and prediction_entry.payload ->> 'choice'=v_hero_choice;
+          v_points := v_points + coalesce(v_count,0);
+        end if;
+      end loop;
+
+    elsif v_game_key='reaction-battle' then
+      with ranked_reactions as (
+        select
+          reaction_entry.player_id,
+          reaction_entry.round_no,
+          dense_rank() over (
+            partition by reaction_entry.round_no
+            order by (reaction_entry.payload ->> 'reaction_ms')::integer
+          ) as place
+        from public.game_entries reaction_entry
+        where reaction_entry.match_game_id=p_match_game_id
+          and reaction_entry.entry_key='reaction-result'
+          and not coalesce((reaction_entry.payload ->> 'false_start')::boolean,false)
+          and reaction_entry.payload ->> 'reaction_ms' is not null
+      )
+      select coalesce(sum(
+        case place when 1 then 3 when 2 then 2 when 3 then 1 else 0 end
+      ),0)::integer into v_points
+      from ranked_reactions
+      where player_id=v_player.id;
+    end if;
+
+    v_results := v_results || jsonb_build_array(jsonb_build_object(
+      'player_id',v_player.id,
+      'points',v_points,
+      'result_data',jsonb_build_object(
+        'game_key',v_game_key,
+        'rounds_played',v_rounds,
+        'scored_server_side',true
+      )
+    ));
+  end loop;
+
+  with parsed as (
+    select
+      (value ->> 'player_id')::uuid as player_id,
+      (value ->> 'points')::integer as points,
+      coalesce(value -> 'result_data','{}'::jsonb) as result_data
+    from jsonb_array_elements(v_results)
+  ),
+  ranked as (
+    select
+      player_id,
+      points,
+      result_data,
+      rank() over (order by points desc) as place,
+      count(*) over (partition by points) as tied_count
+    from parsed
+  ),
+  awards as (
+    select
+      ranked.player_id,
+      ranked.points,
+      ranked.result_data,
+      round(avg(case ranked.place + slots.offset_no
+        when 1 then 10.0
+        when 2 then 7.0
+        when 3 then 5.0
+        when 4 then 3.0
+        else 0.0
+      end),1) as match_points
+    from ranked
+    cross join lateral generate_series(0,ranked.tied_count-1) as slots(offset_no)
+    group by ranked.player_id,ranked.points,ranked.result_data,ranked.place,ranked.tied_count
+  )
+  insert into public.player_game_results(
+    match_game_id,player_id,points,match_points,result_data
+  )
+  select p_match_game_id,player_id,points,match_points,result_data
+  from awards
+  on conflict(match_game_id,player_id)
+  do update set
+    points=excluded.points,
+    match_points=excluded.match_points,
+    result_data=excluded.result_data;
+
+  update public.match_games
+  set status='finished',
+      phase_key='game-results',
+      phase_started_at=null,
+      phase_duration_seconds=null,
+      phase_paused_at=null,
+      paused_remaining_seconds=null,
+      finished_at=now()
+  where id=p_match_game_id;
+
+  return jsonb_build_object(
+    'match_game_id',p_match_game_id,
+    'player_count',v_player_count,
+    'match_points_awarded',true,
+    'server_scored',true
+  );
+end;
+$$;
+
+create or replace function public.host_advance_match_game(p_match_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room_id uuid;
+  v_position smallint;
+  v_total integer;
+  v_next_game public.match_games%rowtype;
+begin
+  select room_id, current_game_position
+  into v_room_id, v_position
+  from public.matches
+  where id = p_match_id
+    and status = 'in_progress'
+  for update;
+
+  if not found or not public.is_room_host(v_room_id) then
+    raise exception 'Only the HOST can advance the match';
+  end if;
+
+  if not exists (
+    select 1 from public.match_games
+    where match_id = p_match_id
+      and position = v_position
+      and status = 'finished'
+  ) then
+    raise exception 'Finish the current mini-game before advancing';
+  end if;
+
+  select count(*) into v_total
+  from public.match_games
+  where match_id = p_match_id;
+
+  if v_position < v_total then
+    update public.matches
+    set current_game_position = v_position + 1
+    where id = p_match_id;
+
+    select * into v_next_game
+    from public.match_games
+    where match_id = p_match_id
+      and position = v_position + 1;
+
+    return jsonb_build_object(
+      'match_finished', false,
+      'next_game_id', v_next_game.id,
+      'next_game_key', v_next_game.game_key,
+      'next_position', v_next_game.position
+    );
+  end if;
+
+  update public.matches
+  set status = 'finished',
+      finished_at = now()
+  where id = p_match_id;
+
+  update public.rooms
+  set status = 'finished'
+  where id = v_room_id;
+
+  return jsonb_build_object('match_finished', true);
+end;
+$$;
+
+revoke all on function public.host_set_room_game_options(uuid, text, jsonb) from public, anon;
+revoke all on function public.host_start_match_game(uuid) from public, anon;
+revoke all on function public.host_set_game_phase(uuid, text, integer, jsonb, text) from public, anon;
+revoke all on function public.host_pause_match_game(uuid, boolean) from public, anon;
+revoke all on function public.submit_game_entry(uuid, integer, text, jsonb) from public, anon;
+revoke all on function public.host_set_game_secret(uuid, integer, text, jsonb) from public, anon;
+revoke all on function public.get_funny_vote_cards(uuid) from public, anon;
+grant execute on function public.get_funny_vote_cards(uuid) to authenticated;
+revoke all on function public.host_prepare_funny_cards(uuid, integer, text[]) from public, anon;
+revoke all on function public.host_reveal_game_round(uuid, integer) from public, anon;
+revoke all on function public.host_finish_match_game(uuid, jsonb) from public, anon;
+revoke all on function public.host_advance_match_game(uuid) from public, anon;
+
+grant execute on function public.host_set_room_game_options(uuid, text, jsonb) to authenticated;
+grant execute on function public.host_start_match_game(uuid) to authenticated;
+grant execute on function public.host_set_game_phase(uuid, text, integer, jsonb, text) to authenticated;
+grant execute on function public.host_pause_match_game(uuid, boolean) to authenticated;
+grant execute on function public.submit_game_entry(uuid, integer, text, jsonb) to authenticated;
+grant execute on function public.host_set_game_secret(uuid, integer, text, jsonb) to authenticated;
+grant execute on function public.host_prepare_funny_cards(uuid, integer, text[]) to authenticated;
+grant execute on function public.host_reveal_game_round(uuid, integer) to authenticated;
+grant execute on function public.host_finish_match_game(uuid, jsonb) to authenticated;
+grant execute on function public.host_advance_match_game(uuid) to authenticated;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'game_entries'
+  ) then
+    alter publication supabase_realtime add table public.game_entries;
+  end if;
+end;
+$$;
+
+
+-- ---------------------------------------------------------------------------
+-- Private content banks. These tables are not directly readable by clients.
+-- Only checked SECURITY DEFINER functions can expose the specific round data.
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.draw_word_bank (
+  id text primary key,
+  answer text not null,
+  accepted_answers text[] not null default '{}',
+  category text not null,
+  difficulty text not null check (difficulty in ('easy','medium','hard')),
+  hint text not null
+);
+
+create table if not exists public.bluff_fact_bank (
+  id text primary key,
+  category text not null,
+  difficulty text not null check (difficulty in ('easy','medium','hard')),
+  question text not null,
+  truth text not null,
+  explanation text not null
+);
+
+create table if not exists public.quiz_answer_bank (
+  question_id text primary key,
+  correct_option integer not null check (correct_option between 0 and 3),
+  explanation text not null
+);
+
+alter table public.draw_word_bank enable row level security;
+alter table public.bluff_fact_bank enable row level security;
+alter table public.quiz_answer_bank enable row level security;
+revoke all on public.draw_word_bank, public.bluff_fact_bank, public.quiz_answer_bank from anon, authenticated;
+
+insert into public.draw_word_bank(id,answer,accepted_answers,category,difficulty,hint) values
+('DW-001','Кот',array['кот','кошка','котик'],'animals','easy','Домашнее животное'),
+('DW-002','Арбуз',array['арбуз'],'food','easy','Летняя ягода'),
+('DW-003','Самолёт',array['самолет','самолёт','аэроплан'],'transport','easy','Летает по небу'),
+('DW-004','Жираф',array['жираф'],'animals','easy','Животное с длинной шеей'),
+('DW-005','Пицца',array['пицца'],'food','easy','Круглое блюдо из теста'),
+('DW-006','Зубная фея',array['зубная фея','фея зубов'],'fantasy','medium','Сказочный персонаж'),
+('DW-007','Космический корабль',array['космический корабль','ракета','звездолет','звездолёт'],'transport','medium','Летит за пределы Земли'),
+('DW-008','Пожарный вертолёт',array['пожарный вертолет','пожарный вертолёт','вертолет пожарный'],'transport','medium','Помогает тушить огонь сверху'),
+('DW-009','Парикмахер',array['парикмахер','стилист'],'professions','medium','Работает с причёсками'),
+('DW-010','Маяк',array['маяк'],'places','medium','Помогает кораблям у берега'),
+('DW-011','Машина времени',array['машина времени'],'fantasy','hard','Позволяет попасть в прошлое или будущее'),
+('DW-012','Невидимый человек',array['невидимый человек','человек невидимка','человек-невидимка'],'fantasy','hard','Его нельзя увидеть'),
+('DW-013','Путешествие во времени',array['путешествие во времени','путешественник во времени'],'fantasy','hard','Перемещение между эпохами'),
+('DW-014','Стиральная машина',array['стиральная машина','стиралка'],'objects','medium','Помогает ухаживать за одеждой'),
+('DW-015','Карусель',array['карусель'],'objects','easy','Крутится в парке развлечений'),
+('DW-016','Дирижёр',array['дирижер','дирижёр'],'professions','medium','Управляет оркестром'),
+('DW-017','Подводная лодка',array['подводная лодка','субмарина'],'transport','medium','Плавает под водой'),
+('DW-018','Тень',array['тень'],'concepts','hard','Появляется при свете и преграде'),
+('DW-019','Пингвин',array['пингвин'],'animals','easy','Нелетающая птица'),
+('DW-020','Фотограф',array['фотограф'],'professions','easy','Запечатлевает моменты'),
+('DW-021','Воздушный шар',array['воздушный шар','шарик'],'objects','easy','Может подниматься в воздух'),
+('DW-022','Гравитация',array['гравитация','сила тяжести'],'concepts','hard','Притягивает предметы к планете'),
+('DW-023','Робот-пылесос',array['робот пылесос','робот-пылесос','пылесос робот'],'objects','medium','Убирает пол самостоятельно'),
+('DW-024','Цунами',array['цунами','гигантская волна'],'concepts','hard','Огромная волна у побережья'),
+('DW-025','Слон',array['слон'],'animals','easy','Большое животное с хоботом'),
+('DW-026','Мороженое',array['мороженое','эскимо'],'food','easy','Холодный десерт'),
+('DW-027','Лифт',array['лифт'],'objects','medium','Перевозит людей между этажами'),
+('DW-028','Полярное сияние',array['полярное сияние','северное сияние'],'concepts','hard','Цветное свечение в небе'),
+('DW-029','Свадебный торт',array['свадебный торт','торт на свадьбу'],'food','medium','Главный десерт торжества'),
+('DW-030','Детектив',array['детектив','сыщик'],'professions','medium','Раскрывает загадочные дела')
+on conflict (id) do update set
+ answer=excluded.answer, accepted_answers=excluded.accepted_answers,
+ category=excluded.category, difficulty=excluded.difficulty, hint=excluded.hint;
+
+insert into public.bluff_fact_bank(id,category,difficulty,question,truth,explanation) values
+('BF-001','nature','easy','Почему у осьминога три сердца?','Два сердца перекачивают кровь к жабрам, а третье — к остальным органам.','Кровообращение осьминога устроено необычно: два жаберных сердца и одно системное.'),
+('BF-002','space','medium','Почему на Венере день длиннее года?','Венера очень медленно вращается вокруг своей оси: один оборот занимает больше времени, чем оборот вокруг Солнца.','Солнечный год Венеры короче её звёздных суток.'),
+('BF-003','animals','medium','Почему помёт вомбата имеет форму кубиков?','Форма возникает из-за неодинаковой эластичности разных участков кишечника.','Кишечник формирует плотные кубические фрагменты, которые не скатываются с камней и брёвен.'),
+('BF-004','animals','easy','Откуда фламинго получают розовый цвет?','Из пигментов каротиноидов, которые содержатся в их пище.','Красящие вещества из рачков и водорослей накапливаются в перьях.'),
+('BF-005','animals','medium','Почему вороны узнают людей, которые однажды их потревожили?','Они способны запоминать человеческие лица и связывать их с опасностью.','Эксперименты показали, что вороны могут распознавать и помнить лица.'),
+('BF-006','plants','easy','Почему банан с точки зрения ботаники считается ягодой?','Потому что он развивается из одной завязи цветка и имеет мякоть с семенами.','В ботанике ягода определяется строением плода, а не бытовым размером.'),
+('BF-007','animals','medium','Почему выдры иногда держатся за лапы во сне?','Так они могут не уплыть друг от друга во время отдыха на воде.','Некоторые морские выдры держатся лапами или заворачиваются в водоросли.'),
+('BF-008','space','hard','Почему следы астронавтов на Луне могут сохраняться очень долго?','На Луне почти нет ветра и жидкой воды, которые могли бы быстро размыть следы.','Без земной погоды следы могут оставаться нетронутыми очень долго, хотя микрометеориты постепенно меняют поверхность.'),
+('BF-009','nature','medium','Почему молния иногда кажется зигзагообразной?','Электрический разряд проходит по разветвлённым каналам с наименьшим сопротивлением воздуха.','Путь разряда ветвится и состоит из множества коротких участков.'),
+('BF-010','animals','hard','Как акулы находят электрические сигналы других животных?','У них есть специальные чувствительные органы — ампулы Лоренцини.','Эти органы воспринимают слабые электрические поля в воде.'),
+('BF-011','space','medium','Почему на Марсе закаты могут быть голубоватыми около Солнца?','Пыль в атмосфере Марса рассеивает свет иначе, чем земная атмосфера.','Мелкая марсианская пыль создаёт необычное рассеяние света.'),
+('BF-012','human-body','easy','Почему пальцы сморщиваются после долгого пребывания в воде?','Это активная реакция нервной системы, которая меняет тонус сосудов кожи.','Сморщивание связано с работой вегетативной нервной системы и может улучшать хватание мокрых предметов.')
+on conflict (id) do update set
+ category=excluded.category, difficulty=excluded.difficulty, question=excluded.question,
+ truth=excluded.truth, explanation=excluded.explanation;
+
+insert into public.quiz_answer_bank(question_id,correct_option,explanation) values
+('QZ-001',1,'Плотная атмосфера Венеры удерживает тепло благодаря сильному парниковому эффекту.'),
+('QZ-002',1,'У осьминога два сердца обслуживают жабры, а третье снабжает остальные органы.'),
+('QZ-003',2,'Au происходит от латинского названия золота — aurum.'),
+('QZ-004',3,'Тихий океан занимает крупнейшую площадь среди океанов Земли.'),
+('QZ-005',0,'При фотосинтезе растения преобразуют энергию света в химическую энергию.'),
+('QZ-006',1,'Полуостров Италия имеет характерные очертания сапога.'),
+('QZ-007',2,'Клавиши фортепиано приводят в движение молоточки, ударяющие по струнам.'),
+('QZ-008',1,'Ось вращения Урана сильно наклонена относительно плоскости его орбиты.'),
+('QZ-009',2,'На доске 8 рядов и 8 столбцов: всего 64 клетки.'),
+('QZ-010',2,'Константинополь был столицей Восточной Римской, позднее Византийской империи.'),
+('QZ-011',1,'Ртуть остаётся жидкой при обычной комнатной температуре.'),
+('QZ-012',1,'Роман Михаила Булгакова создавался в 1928–1940 годах.'),
+('QZ-013',0,'Микология изучает грибы.'),
+('QZ-014',1,'Прямой угол равен 90 градусам.'),
+('QZ-015',1,'Озеро Байкал — самое глубокое пресноводное озеро.'),
+('QZ-016',2,'Бедренная кость — самая длинная и одна из самых прочных костей человека.'),
+('QZ-017',1,'Солнечная система находится в галактике Млечный Путь.'),
+('QZ-018',1,'«Звёздная ночь» написана Винсентом ван Гогом в 1889 году.'),
+('QZ-019',2,'Электрическое сопротивление измеряется в омах.'),
+('QZ-020',2,'Около 78% сухого воздуха составляет азот.')
+on conflict (question_id) do update set
+ correct_option=excluded.correct_option, explanation=excluded.explanation;
+
+create or replace function public.game_text_is_clean(p_text text)
+returns boolean
+language sql
+immutable
+set search_path = public, pg_temp
+as $$
+  select lower(regexp_replace(coalesce(p_text,''), '[^а-яёa-z0-9]', '', 'g'))
+    !~ '(бля|сука|хуй|пизд|еба|ебл|нах|уеб|долбо|мудил)'
+$$;
+
+revoke all on function public.game_text_is_clean(text) from public, anon;
+grant execute on function public.game_text_is_clean(text) to authenticated;
+
+create or replace function public.host_prepare_draw_word_options(
+  p_match_game_id uuid,
+  p_round_no integer,
+  p_difficulty text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room_id uuid;
+  v_ids text[];
+begin
+  select m.room_id into v_room_id
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='draw-guess'
+    and mg.phase_key='word-selection';
+  if not found or not public.is_room_host(v_room_id) then
+    raise exception 'Only HOST can prepare drawing prompts';
+  end if;
+  select array_agg(id) into v_ids
+  from (
+    select id from public.draw_word_bank
+    where difficulty=p_difficulty
+    order by random() limit 3
+  ) selected;
+  if coalesce(array_length(v_ids,1),0) < 3 then
+    raise exception 'Not enough drawing prompts for this difficulty';
+  end if;
+  update public.match_games
+  set public_state=jsonb_set(public_state,'{word_option_ids}',to_jsonb(v_ids),true)
+  where id=p_match_game_id;
+  return jsonb_build_object('word_option_ids',to_jsonb(v_ids));
+end;
+$$;
+
+create or replace function public.host_auto_select_artist_word(
+  p_match_game_id uuid,
+  p_round_no integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room uuid;
+  v_artist uuid;
+  v_word_id text;
+  v_word jsonb;
+begin
+  select m.room_id,(mg.public_state ->> 'artist_player_id')::uuid,
+         (mg.public_state -> 'word_option_ids' ->> 0)
+  into v_room,v_artist,v_word_id
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id
+    and mg.game_key='draw-guess'
+    and mg.phase_key='word-selection'
+    and mg.status='active';
+  if not found or not public.is_room_host(v_room) then
+    raise exception 'Only HOST can auto-select the drawing prompt';
+  end if;
+
+  if exists (
+    select 1 from public.game_entries
+    where match_game_id=p_match_game_id and round_no=p_round_no
+      and player_id=v_artist and entry_key='secret-word'
+  ) then
+    return jsonb_build_object('already_selected',true);
+  end if;
+
+  select jsonb_build_object(
+    'answer',answer,
+    'accepted_answers',to_jsonb(accepted_answers),
+    'hint',hint,
+    'word_id',id
+  ) into v_word
+  from public.draw_word_bank where id=v_word_id;
+  if v_word is null then raise exception 'No drawing prompt available'; end if;
+
+  insert into public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+  values(p_match_game_id,p_round_no,v_artist,'secret-word',v_word);
+
+  update public.match_games
+  set public_state=public_state || jsonb_build_object('word_ready',true,'word_auto_selected',true)
+  where id=p_match_game_id;
+
+  return jsonb_build_object('selected',true);
+end;
+$$;
+
+create or replace function public.get_artist_draw_word_options(p_match_game_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_artist uuid;
+  v_room uuid;
+  v_ids text[];
+  v_result jsonb;
+begin
+  select m.room_id,(mg.public_state ->> 'artist_player_id')::uuid,
+         array(select jsonb_array_elements_text(mg.public_state -> 'word_option_ids'))
+  into v_room,v_artist,v_ids
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='draw-guess' and mg.phase_key='word-selection';
+  if not found then raise exception 'Drawing word selection is unavailable'; end if;
+  if not exists(select 1 from public.players p where p.room_id=v_room and p.id=v_artist and p.user_id=auth.uid()) then
+    raise exception 'Only the current artist can view word options';
+  end if;
+  select jsonb_agg(jsonb_build_object('id',id,'answer',answer,'difficulty',difficulty))
+  into v_result
+  from public.draw_word_bank where id=any(v_ids);
+  return coalesce(v_result,'[]'::jsonb);
+end;
+$$;
+
+create or replace function public.host_prepare_bluff_fact(
+  p_match_game_id uuid,
+  p_round_no integer,
+  p_fact_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room uuid;
+  v_secret jsonb;
+begin
+  select m.room_id into v_room from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='bluff-master';
+  if not found or not public.is_room_host(v_room) then raise exception 'Only HOST can prepare the fact'; end if;
+  select jsonb_build_object('truth',truth,'explanation',explanation)
+  into v_secret from public.bluff_fact_bank where id=p_fact_id;
+  if v_secret is null then raise exception 'Unknown bluff fact'; end if;
+  insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
+  values(p_match_game_id,p_round_no,'bluff-fact',v_secret)
+  on conflict(match_game_id,round_no,secret_key) do update set payload=excluded.payload;
+end;
+$$;
+
+create or replace function public.host_reveal_bluff_story(
+  p_match_game_id uuid,
+  p_round_no integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room_id uuid;
+  v_storyteller_id uuid;
+  v_story text;
+begin
+  select m.room_id,(mg.public_state ->> 'storyteller_player_id')::uuid
+  into v_room_id,v_storyteller_id
+  from public.match_games mg
+  join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id
+    and mg.game_key='bluff-master'
+    and mg.phase_key='story'
+    and mg.status='active';
+
+  if not found or not public.is_room_host(v_room_id) then
+    raise exception 'Only HOST can reveal the storyteller entry';
+  end if;
+
+  select payload ->> 'text' into v_story
+  from public.game_entries
+  where match_game_id=p_match_game_id
+    and round_no=p_round_no
+    and player_id=v_storyteller_id
+    and entry_key='story';
+
+  if v_story is null then
+    raise exception 'The storyteller has not submitted a story';
+  end if;
+
+  update public.game_entries
+  set is_revealed=true,updated_at=now()
+  where match_game_id=p_match_game_id
+    and round_no=p_round_no
+    and player_id=v_storyteller_id
+    and entry_key='story';
+
+  update public.match_games
+  set public_state=public_state || jsonb_build_object('story_text',v_story)
+  where id=p_match_game_id;
+
+  return jsonb_build_object('story_revealed',true);
+end;
+$$;
+
+create or replace function public.host_prepare_quiz_secret(
+  p_match_game_id uuid,
+  p_round_no integer,
+  p_question_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room uuid;
+  v_secret jsonb;
+begin
+  select m.room_id into v_room from public.match_games mg join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id and mg.game_key='quiz-chaos';
+  if not found or not public.is_room_host(v_room) then raise exception 'Only HOST can prepare the quiz answer'; end if;
+  select jsonb_build_object('correct_option',correct_option,'explanation',explanation)
+  into v_secret from public.quiz_answer_bank where question_id=p_question_id;
+  if v_secret is null then raise exception 'Unknown quiz question'; end if;
+  insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
+  values(p_match_game_id,p_round_no,'quiz-answer',v_secret)
+  on conflict(match_game_id,round_no,secret_key) do update set payload=excluded.payload;
+end;
+$$;
+
+create or replace function public.host_show_draw_hint(p_match_game_id uuid, p_round_no integer)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_room uuid;
+  v_settings jsonb;
+  v_started timestamptz;
+  v_duration integer;
+  v_paused timestamptz;
+  v_artist uuid;
+  v_hint text;
+begin
+  select m.room_id,r.settings,mg.phase_started_at,mg.phase_duration_seconds,mg.phase_paused_at,
+         (mg.public_state ->> 'artist_player_id')::uuid
+  into v_room,v_settings,v_started,v_duration,v_paused,v_artist
+  from public.match_games mg join public.matches m on m.id=mg.match_id
+  join public.rooms r on r.id=m.room_id
+  where mg.id=p_match_game_id and mg.game_key='draw-guess' and mg.phase_key='drawing-guessing'
+    and mg.status='active';
+  if not found or not public.is_room_host(v_room) then raise exception 'Only HOST can reveal a hint'; end if;
+  if coalesce((v_settings -> 'game_options' ->> 'draw_hints')::boolean,false)=false then
+    raise exception 'Hints are disabled for this match';
+  end if;
+  if v_paused is not null then return jsonb_build_object('shown',false,'paused',true); end if;
+  if v_started is null or v_duration is null or clock_timestamp() < v_started + make_interval(secs => v_duration / 2.0) then
+    return jsonb_build_object('shown',false,'too_early',true);
+  end if;
+  select payload ->> 'hint' into v_hint from public.game_entries
+  where match_game_id=p_match_game_id and round_no=p_round_no and player_id=v_artist and entry_key='secret-word';
+  if v_hint is null then raise exception 'Drawing hint is unavailable'; end if;
+  update public.match_games
+  set public_state=public_state || jsonb_build_object('hint_shown',true,'hint_text',v_hint)
+  where id=p_match_game_id;
+  return jsonb_build_object('shown',true,'hint',v_hint);
+end;
+$$;
+
+revoke all on function public.host_prepare_draw_word_options(uuid,integer,text) from public,anon;
+revoke all on function public.host_auto_select_artist_word(uuid,integer) from public,anon;
+grant execute on function public.host_auto_select_artist_word(uuid,integer) to authenticated;
+revoke all on function public.get_artist_draw_word_options(uuid) from public,anon;
+revoke all on function public.host_prepare_bluff_fact(uuid,integer,text) from public,anon;
+revoke all on function public.host_reveal_bluff_story(uuid,integer) from public,anon;
+revoke all on function public.host_prepare_quiz_secret(uuid,integer,text) from public,anon;
+revoke all on function public.host_show_draw_hint(uuid,integer) from public,anon;
+grant execute on function public.host_prepare_draw_word_options(uuid,integer,text) to authenticated;
+grant execute on function public.get_artist_draw_word_options(uuid) to authenticated;
+grant execute on function public.host_prepare_bluff_fact(uuid,integer,text) to authenticated;
+grant execute on function public.host_reveal_bluff_story(uuid,integer) to authenticated;
+grant execute on function public.host_prepare_quiz_secret(uuid,integer,text) to authenticated;
+grant execute on function public.host_show_draw_hint(uuid,integer) to authenticated;
+
+       or (p_payload ->> 'choice')::integer >= jsonb_array_length(coalesce(v_public_state -> 'options','[]'::jsonb)) then
+      raise exception 'Choose one of the available quiz answers';
+    end if;
+
+    v_correct := (p_payload ->> 'choice')::integer =
+      (v_secret ->> 'correct_option')::integer;
 
     p_payload := p_payload || jsonb_build_object('is_correct',v_correct);
   end if;

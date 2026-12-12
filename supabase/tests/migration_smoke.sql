@@ -1262,17 +1262,44 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
   PERFORM public.submit_game_entry(v_game,5,'quiz-answer',jsonb_build_object('choice','0'));
 
+  -- True/false questions use the same guarded answer path with two choices.
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_set_game_phase(
+    v_game,'question',15,
+    '{"round_no":6,"question_id":"QZ-021","question_type":"true-false","options":["Правда","Ложь"],"is_bonus":false}'::jsonb
+  );
+  PERFORM public.host_prepare_quiz_secret(v_game,6,'QZ-021');
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  PERFORM public.submit_game_entry(v_game,6,'quiz-answer',jsonb_build_object('choice','0'));
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  PERFORM public.submit_game_entry(v_game,6,'quiz-answer',jsonb_build_object('choice','1'));
+
+  -- Visual puzzles share the same answer-key privacy and validation.
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_set_game_phase(
+    v_game,'question',15,
+    '{"round_no":7,"question_id":"QZ-024","question_type":"visual","visual_prompt":"🐝 + 🌼 + 🌼","options":["Пчела собирает нектар","Пчела строит улей","Дождь","Ночь"],"is_bonus":false}'::jsonb
+  );
+  PERFORM public.host_prepare_quiz_secret(v_game,7,'QZ-024');
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  PERFORM public.submit_game_entry(v_game,7,'quiz-answer',jsonb_build_object('choice','0'));
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  PERFORM public.submit_game_entry(v_game,7,'quiz-answer',jsonb_build_object('choice','1'));
+
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
   PERFORM public.host_reveal_game_round(v_game,1);
   PERFORM public.host_reveal_game_round(v_game,5);
+  PERFORM public.host_reveal_game_round(v_game,6);
+  PERFORM public.host_reveal_game_round(v_game,7);
   SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
-  IF (v_state ->> 'correct_option')::integer <> 1 OR v_state ->> 'revealed_explanation' IS NULL THEN
-    RAISE EXCEPTION 'Quiz answer and explanation were not published after reveal';
+  IF (v_state ->> 'correct_option')::integer <> 0 OR v_state ->> 'revealed_explanation' IS NULL
+     OR v_state ->> 'question_type' <> 'visual' OR v_state ->> 'visual_prompt' IS NULL THEN
+    RAISE EXCEPTION 'Visual question or answer explanation was not published correctly';
   END IF;
   PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
   SELECT points INTO v_points FROM public.player_game_results
   WHERE match_game_id=v_game AND player_id=v_p1;
-  IF v_points <> 300 THEN RAISE EXCEPTION 'Normal and 2x quiz rounds did not award 100 + 200 points'; END IF;
+  IF v_points <> 500 THEN RAISE EXCEPTION 'Quiz formats and 2x round did not award the expected 500 points'; END IF;
   SELECT points INTO v_points FROM public.player_game_results
   WHERE match_game_id=v_game AND player_id=v_p2;
   IF v_points <> 0 THEN RAISE EXCEPTION 'Incorrect quiz answers unexpectedly awarded points'; END IF;

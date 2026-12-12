@@ -18,7 +18,7 @@ The read-only production preflight reported:
 - The queried `supabase_migrations.schema_migrations` history table was not found.
 - The host-player preflight query returned zero rows.
 
-The complete current schema inventory must be reviewed before a production write. Do not infer missing columns or constraints from this summary alone.
+The expanded read-only inventory also captures indexes (including unique predicates), table/sequence grants, custom enum/domain types, views/materialized views, and installed extensions. Review the complete output before a production write. Do not infer missing columns, constraints, grants, or dependencies from this summary alone.
 
 ## Changes already made to the migration chain
 

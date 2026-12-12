@@ -909,13 +909,17 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     const prompt = state.prompt_is_adult
       ? null
       : (FUNNY_PROMPTS.find((item) => item.id === state.prompt_id) || FUNNY_PROMPTS[0])
+    const nextState = Object.assign({}, state, { stage:'vote', vote_cards_ready:false })
+    // Close answer submissions before building the anonymous deck. The phase
+    // update locks the same match_games row as player submissions.
+    await hostSetGamePhase(game.id, 'vote', Number(game.settings && game.settings.vote_seconds || 20), nextState)
     const prepared = await hostPrepareFunnyCards(
       game.id,
       Number(state.round_no || 1),
       prompt ? prompt.decoys : []
     )
     if (prepared.no_answers) {
-      const noAnswer = Object.assign({}, state, {
+      const noAnswer = Object.assign({}, nextState, {
         stage:'round-results',
         round_result:{ title:'Раунд без ответов', description:'Никто не отправил ответ. Очки не начисляются.', scores:{} }
       })
@@ -923,8 +927,6 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
       await refresh()
       return
     }
-    const nextState = Object.assign({}, state, { stage:'vote', vote_cards_ready:true })
-    await hostSetGamePhase(game.id, 'vote', Number(game.settings && game.settings.vote_seconds || 20), nextState)
     await refresh()
     return
   }

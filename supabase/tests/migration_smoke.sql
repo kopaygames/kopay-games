@@ -436,9 +436,12 @@ BEGIN
   INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
   VALUES(v_room,'in_progress',ARRAY['what-would-you-do'],1) RETURNING id INTO v_match;
 
-  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  INSERT INTO public.match_games(
+    match_id,game_key,position,status,phase_key,phase_started_at,phase_duration_seconds,public_state
+  )
   VALUES(
     v_match,'what-would-you-do',1,'active','hero-choice',
+    now() - interval '31 seconds',30,
     jsonb_build_object(
       'round_no',1,
       'hero_player_id',v_hero,

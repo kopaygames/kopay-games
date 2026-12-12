@@ -91,7 +91,7 @@ using (
   )
 );
 
-drop policy if exists "players can read their own game picks" on public.match_game_votes;
+drop policy if exists "players and host can read game picks" on public.match_game_votes;
 create policy "players and host can read game picks"
 on public.match_game_votes for select to authenticated
 using (

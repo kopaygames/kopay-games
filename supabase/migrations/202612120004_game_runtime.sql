@@ -1963,7 +1963,7 @@ begin
   where mg.id=p_match_game_id
     and mg.game_key='what-would-you-do'
     and mg.phase_key in ('setup','round-results')
-    and mg.status='active'
+    and mg.status in ('active','revealing')
     and r.settings ->> 'content_mode'='18plus';
 
   if not found or not public.is_room_host(v_room) then

@@ -1947,5 +1947,16 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Player heartbeat did not restore connected presence';
   END IF;
+
+  -- Closing a room must clear presence without deleting player history.
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.close_room(v_room);
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.players
+    WHERE id=v_player AND NOT is_connected AND NOT is_ready
+  ) THEN
+    RAISE EXCEPTION 'Closing a room did not clear player presence';
+  END IF;
 END;
 $presence_recovery$;

@@ -418,7 +418,7 @@ function renderPlayerDraw(snapshot, session, me) {
     return '<div class="game-player-task"><span>СМОТРИ НА БОЛЬШОЙ ЭКРАН</span><h2>Угадай, что нарисовано!</h2>' +
       (state.hint_shown ? '<div class="game-public-note">ПОДСКАЗКА ОТ ГРИФА: ' + h(state.hint_text || '') + '</div>' : '') +
       renderTextEntry('guess','Твой вариант ответа…','Проверить',100,'') +
-      '<p>Попыток сколько угодно. Правильный ответ фиксируется по времени сервера.</p></div>
+      '<p>Попыток сколько угодно. Правильный ответ фиксируется по времени сервера.</p></div>'
   }
   if (game.phase_key === 'round-results' || game.phase_key === 'reveal') {
     return '<div class="game-player-wait"><h2>Рисунок раскрыт!</h2><p>' + h((state.round_result && state.round_result.description) || 'Посмотри результат на большом экране.') + '</p></div>'

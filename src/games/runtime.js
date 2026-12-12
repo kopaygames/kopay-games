@@ -272,14 +272,14 @@ function renderQuizHost(snapshot) {
 function renderWhatHost(snapshot) {
   const state = currentState(snapshot)
   const hero = (snapshot.players || []).find((player) => player.id === state.hero_player_id)
-  const predictions = entriesFor(snapshot, Number(state.round_no || 0), 'prediction')
+  const predictionCount = Number(state.prediction_count || 0)
   const options = (state.options || []).map((option, index) =>
     '<div class="what-option"><span>' + String.fromCharCode(65 + index) + '</span>' + h(option) + '</div>'
   ).join('')
   if (snapshot.currentGame.phase_key === 'hero-choice' || snapshot.currentGame.phase_key === 'predictions') {
     return '<div class="what-story-card"><span>ГЛАВНЫЙ ГЕРОЙ · ' + h(hero ? hero.nickname : '') + '</span><h2>' + h(state.situation || '') + '</h2>' +
       '<div class="what-option-grid">' + options + '</div><p>' +
-      (snapshot.currentGame.phase_key === 'hero-choice' ? 'Герой выбирает свой ответ тайно.' : 'Остальные пытаются предсказать выбор героя. Голосов: ' + predictions.length) + '</p></div>'
+      (snapshot.currentGame.phase_key === 'hero-choice' ? 'Герой выбирает свой ответ тайно.' : 'Остальные пытаются предсказать выбор героя. Голосов: ' + predictionCount + ' / ' + Math.max(0, snapshot.players.length - 1)) + '</p></div>'
   }
   if (snapshot.currentGame.phase_key === 'round-results') {
     return '<div class="what-story-card"><span>РАЗБОР ПОЛЁТОВ</span><h2>' + h((state.round_result && state.round_result.answer) || 'Ответ раскрыт') + '</h2><p>' + h((state.round_result && state.round_result.description) || '') + '</p></div>'
@@ -295,10 +295,14 @@ function renderReactionHost(snapshot) {
     return '<div class="reaction-result-row"><strong>' + h(player ? player.nickname : '') + '</strong><span>' +
       (entry.payload.false_start ? 'ФАЛЬСТАРТ' : (Number(entry.payload.reaction_ms || 0) + ' мс')) + '</span></div>'
   }).join('')
+  const received = Number(state.reaction_count || 0)
+  const progress = snapshot.currentGame.phase_key === 'signal'
+    ? '<p class="reaction-progress">РЕЗУЛЬТАТОВ ПОЛУЧЕНО: ' + received + ' / ' + snapshot.players.length + '</p>'
+    : ''
   return '<div class="reaction-arena"><div class="reaction-arena-top"><span>ИСПЫТАНИЕ ' + (state.round_no || 0) + ' / ' + (state.round_total || 5) + '</span><strong>' +
     (snapshot.currentGame.phase_key === 'signal' ? 'НЕ МОРГАЙ' : 'ПРИГОТОВЬСЯ') + '</strong></div>' +
     '<div class="reaction-signal-board"><span>' + (snapshot.currentGame.phase_key === 'signal' ? 'ЖДИТЕ СИГНАЛА' : 'ТИК-ТАК') + '</span></div>' +
-    (rows ? '<div class="reaction-results-preview">' + rows + '</div>' : '<p>Результаты появятся после испытания.</p>') + '</div>'
+    progress + (rows ? '<div class="reaction-results-preview">' + rows + '</div>' : '<p>Результаты появятся после испытания.</p>') + '</div>'
 }
 
 export function renderServerFinalScoreRows(snapshot) {
@@ -522,7 +526,10 @@ function renderPlayerWhat(snapshot, session, me) {
       renderChoiceButtons(state.options || [], 'prediction', 'choice', prediction && prediction.payload.choice) +
       '<p>Предскажи, что выбрал ' + h((snapshot.players.find((p) => p.id === state.hero_player_id) || {}).nickname || 'главный герой') + '.</p></div>'
   }
-  if (snapshot.currentGame.phase_key === 'round-results') return '<div class="game-player-wait"><h2>Выбор раскрыт!</h2><p>' + h((state.round_result && state.round_result.description) || '') + '</p></div>'
+  if (snapshot.currentGame.phase_key === 'round-results') {
+    const result = state.round_result || {}
+    return '<div class="game-player-wait"><span>ВЫБОР ГЕРОЯ</span><h2>' + h(result.answer || result.title || 'Выбор раскрыт!') + '</h2><p>' + h(result.description || '') + '</p></div>'
+  }
   return '<div class="game-player-wait"><h2>Вари готовит ситуацию</h2></div>'
 }
 

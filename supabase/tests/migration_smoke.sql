@@ -539,6 +539,7 @@ DECLARE
   v_submit jsonb;
   v_entry jsonb;
   v_public jsonb;
+  v_denied boolean := false;
 BEGIN
   INSERT INTO auth.users(id) VALUES(v_host),(v_player_user);
   INSERT INTO public.rooms(code,host_user_id,status,max_players)
@@ -571,6 +572,16 @@ BEGIN
   IF (v_public ->> 'correct_option')::integer <> 1
      OR v_public ->> 'revealed_explanation' <> 'Server-only explanation' THEN
     RAISE EXCEPTION 'Quiz answer was not published after HOST reveal';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_player_user::text,false);
+  BEGIN
+    PERFORM public.submit_game_entry(v_game,1,'quiz-answer','{"choice":"0"}'::jsonb);
+  EXCEPTION WHEN raise_exception THEN
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'Quiz accepted a new answer after the round was revealed';
   END IF;
 END;
 $quiz_privacy$;

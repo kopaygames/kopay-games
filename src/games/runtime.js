@@ -134,11 +134,16 @@ function renderSvgDrawing(snapshot, roundNo) {
   const paths = strokes.map((stroke) => {
     const points = stroke.points || []
     if (!points.length) return ''
-    const d = points.map((point, index) =>
-      (index ? 'L' : 'M') + (Number(point.x) * 1000).toFixed(1) + ' ' + (Number(point.y) * 560).toFixed(1)
-    ).join(' ')
-    return '<path d="' + d + '" fill="none" stroke="' + h(stroke.color || '#292B2A') +
-      '" stroke-width="' + Math.max(2, Number(stroke.width || 5) * 1.5) +
+    const width = Math.max(2, Number(stroke.width || 5) * 1.5)
+    const color = h(stroke.color || '#292B2A')
+    const d = points.map((point, index) => {
+      const x = (Number(point.x) * 1000).toFixed(1)
+      const y = (Number(point.y) * 560).toFixed(1)
+      if (!index) return 'M' + x + ' ' + y
+      return 'L' + x + ' ' + y
+    }).join(' ') + (points.length === 1 ? ' l0.1 0.1' : '')
+    return '<path d="' + d + '" fill="none" stroke="' + color +
+      '" stroke-width="' + width +
       '" stroke-linecap="round" stroke-linejoin="round"/>'
   }).join('')
   return '<svg class="game-live-drawing" viewBox="0 0 1000 560" role="img" aria-label="Текущий рисунок">' + paths + '</svg>'

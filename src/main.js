@@ -4,6 +4,7 @@ import {
   joinRoom,
   getRoomSnapshot,
   setPlayerReady,
+  confirmRoomAge,
   updateRoomSettings,
   startMatchVoting,
   submitGameVotes,
@@ -215,8 +216,8 @@ async function enterRoom(result, nickname, role) {
   await refreshRoom()
   roomSession.roomCode = roomSnapshot.room.code
   if (role === 'player') {
-    roomSession.ageConfirmed = roomSnapshot.room.settings?.content_mode !== '18plus' ||
-      localStorage.getItem('kg-age-confirmed:' + roomSession.roomCode) === 'true'
+    const currentPlayer = roomSnapshot.players.find((player) => player.id === roomSession.playerId)
+    roomSession.ageConfirmed = Boolean(currentPlayer && currentPlayer.age_confirmed)
   }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
   renderRoom()
@@ -546,7 +547,7 @@ function renderPlayerRoom() {
   const match = roomSnapshot.match
 
   let panel = ''
-  const ageBlocked = room.settings?.content_mode === '18plus' && !roomSession.ageConfirmed
+  const ageBlocked = room.settings?.content_mode === '18plus' && !me.age_confirmed
   if (ageBlocked) {
     panel = '<section class="lobby-panel age-gate-panel"><div class="eyebrow">18+ CONTENT</div><h2>ПОДТВЕРДИ ВОЗРАСТ</h2>' +
       '<p>Эта комната содержит взрослые шутки, сексуальные намёки и провокационные темы. Чтобы продолжить, подтверди, что тебе исполнилось 18 лет.</p>' +
@@ -603,11 +604,19 @@ function renderPlayerRoom() {
   const ageGateContinue = document.querySelector('#age-gate-continue')
   if (ageGateConfirm && ageGateContinue) {
     ageGateConfirm.addEventListener('change', function () { ageGateContinue.disabled = !ageGateConfirm.checked })
-    ageGateContinue.addEventListener('click', function () {
-      roomSession.ageConfirmed = true
-      localStorage.setItem('kg-age-confirmed:' + roomSession.roomCode, 'true')
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
-      renderRoom()
+    ageGateContinue.addEventListener('click', async function () {
+      ageGateContinue.disabled = true
+      try {
+        await confirmRoomAge(roomSession.roomId)
+        await refreshRoom()
+        const currentPlayer = roomSnapshot.players.find((player) => player.id === roomSession.playerId)
+        roomSession.ageConfirmed = Boolean(currentPlayer && currentPlayer.age_confirmed)
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
+        renderRoom()
+      } catch (error) {
+        ageGateContinue.disabled = false
+        showToast(error.message || 'Не удалось сохранить подтверждение возраста.', 'error')
+      }
     })
   }
 
@@ -715,8 +724,8 @@ async function restoreSavedRoom() {
     await refreshRoom()
     roomSession.roomCode = roomSnapshot.room.code
     if (roomSession.role === 'player') {
-      roomSession.ageConfirmed = roomSnapshot.room.settings?.content_mode !== '18plus' ||
-        localStorage.getItem('kg-age-confirmed:' + roomSession.roomCode) === 'true'
+      const currentPlayer = roomSnapshot.players.find((player) => player.id === roomSession.playerId)
+      roomSession.ageConfirmed = Boolean(currentPlayer && currentPlayer.age_confirmed)
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
     if (roomSnapshot.room.status === 'closed') {

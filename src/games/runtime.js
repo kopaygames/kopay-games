@@ -1241,10 +1241,10 @@ function bindCanvas(root, context) {
     })
   })
 }
-function restoreDrafts(root) {
+function restoreDrafts(root, context) {
+  const gameId = context.snapshot.currentGame.id
+  const round = currentRound(context.snapshot)
   root.querySelectorAll('[data-draft-key]').forEach((field) => {
-    const gameId = root.getAttribute('data-game-id')
-    const round = root.getAttribute('data-round')
     const key = 'kg-draft:' + gameId + ':' + round + ':' + field.getAttribute('data-draft-key')
     const saved = sessionStorage.getItem(key)
     if (saved && !field.value) field.value = saved
@@ -1340,7 +1340,7 @@ async function bindReaction(root, context) {
 }
 export function bindGameRuntime(root, context) {
   if (!root || !context.snapshot.currentGame) return
-  restoreDrafts(root)
+  restoreDrafts(root, context)
   root.querySelectorAll('[data-game-action]').forEach((button) => {
     button.addEventListener('click',async () => {
       const action = button.getAttribute('data-game-action')

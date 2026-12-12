@@ -803,7 +803,9 @@ DECLARE
   v_game uuid;
   v_options jsonb;
   v_word_id text;
+  v_unoffered_word_id text;
   v_secret jsonb;
+  v_public jsonb;
   v_submit jsonb;
   v_denied boolean := false;
   v_rejected boolean := false;
@@ -858,6 +860,29 @@ BEGIN
     RAISE EXCEPTION 'Artist did not receive exactly three word choices';
   END IF;
   v_word_id := v_options -> 0 ->> 'id';
+  SELECT public_state INTO v_public FROM public.match_games WHERE id=v_game;
+  SELECT id INTO v_unoffered_word_id
+  FROM public.draw_word_bank
+  WHERE NOT (id=ANY(ARRAY(
+    SELECT jsonb_array_elements_text(v_public -> 'word_option_ids')
+  )))
+  ORDER BY id
+  LIMIT 1;
+  IF v_unoffered_word_id IS NULL THEN
+    RAISE EXCEPTION 'No unoffered drawing word was available for the test';
+  END IF;
+
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(
+      v_game,1,'secret-word',jsonb_build_object('word_id',v_unoffered_word_id)
+    );
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Artist was allowed to select a word outside the three choices';
+  END IF;
 
   PERFORM set_config('request.jwt.claim.sub',v_first_user::text,false);
   v_denied := false;
@@ -874,6 +899,14 @@ BEGIN
   PERFORM public.submit_game_entry(
     v_game,1,'secret-word',jsonb_build_object('word_id',v_word_id)
   );
+  v_submit := public.submit_game_entry(
+    v_game,1,'secret-word',
+    jsonb_build_object('word_id',v_options -> 1 ->> 'id')
+  );
+  IF NOT coalesce((v_submit ->> 'already_selected')::boolean,false) THEN
+    RAISE EXCEPTION 'Artist was allowed to replace a secret word after selecting it';
+  END IF;
+
   SELECT payload INTO v_secret
   FROM public.game_entries
   WHERE match_game_id=v_game AND round_no=1

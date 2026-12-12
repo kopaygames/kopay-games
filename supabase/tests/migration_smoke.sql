@@ -246,8 +246,14 @@ BEGIN
        OR v_p1_mp <> v_game.p1_mp
        OR v_p2_mp <> v_game.p2_mp THEN
       RAISE EXCEPTION
-        'Score mismatch for %: P1 % points/% MP, P2 % points/% MP',
-        v_game.game_key,v_p1_points,v_p1_mp,v_p2_points,v_p2_mp;
+        'Score mismatch for %: actual P1 % points/% MP, P2 % points/% MP; expected P1 % points/% MP, P2 % points/% MP; checks %/%/%/%',
+        v_game.game_key,
+        v_p1_points,v_p1_mp,v_p2_points,v_p2_mp,
+        v_game.p1_points,v_game.p1_mp,v_game.p2_points,v_game.p2_mp,
+        v_p1_points = v_game.p1_points,
+        v_p1_mp = v_game.p1_mp,
+        v_p2_points = v_game.p2_points,
+        v_p2_mp = v_game.p2_mp;
     END IF;
 
     IF EXISTS (

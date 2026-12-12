@@ -340,8 +340,15 @@ BEGIN
   IF NOT v_blocked THEN
     RAISE EXCEPTION '18+ match must be blocked before all age confirmations';
   END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_player_user::text,false);
+  PERFORM public.confirm_room_age(v_room);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_set_room_game_options(v_room,'18plus','{"draw_hints":true}'::jsonb);
+
+  INSERT INTO public.matches(room_id,status) VALUES(v_room,'voting');
 END;
-$$;
+$;
 
 
 -- A timed-out hero still gets a private, valid server-selected option, then

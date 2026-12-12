@@ -112,4 +112,92 @@ select
     else 'FOUND'
   end
 
+
+union all
+
+-- 7) Indexes on the existing core tables (including uniqueness and predicates).
+select
+  'INDEX',
+  schemaname || '.' || tablename || '.' || indexname,
+  indexdef
+from pg_indexes
+where schemaname='public'
+  and tablename in (
+    'rooms','players','matches','match_games','player_game_results',
+    'game_submissions','game_votes','match_game_votes'
+  )
+
+union all
+
+-- 8) Table and sequence grants for client roles.
+select
+  'TABLE GRANT',
+  table_schema || '.' || table_name || ' -> ' || grantee,
+  'privileges=' || string_agg(privilege_type, ',' order by privilege_type)
+from information_schema.role_table_grants
+where table_schema='public'
+  and table_name in (
+    'rooms','players','matches','match_games','player_game_results',
+    'game_submissions','game_votes','match_game_votes'
+  )
+group by table_schema, table_name, grantee
+
+union all
+
+select
+  'SEQUENCE GRANT',
+  sequence_schema || '.' || sequence_name || ' -> ' || grantee,
+  'privileges=' || string_agg(privilege_type, ',' order by privilege_type)
+from information_schema.role_usage_grants
+where object_type='SEQUENCE'
+  and sequence_schema='public'
+group by sequence_schema, sequence_name, grantee
+
+union all
+
+-- 9) User-defined enum/domain types referenced by public tables.
+select
+  'TYPE',
+  n.nspname || '.' || t.typname,
+  case
+    when t.typtype='e' then 'ENUM: ' || (
+      select string_agg(e.enumlabel, ', ' order by e.enumsortorder)
+      from pg_enum e where e.enumtypid=t.oid
+    )
+    when t.typtype='d' then 'DOMAIN over ' || format_type(t.typbasetype, t.typtypmod)
+    else 'type=' || t.typtype
+  end
+from pg_type t
+join pg_namespace n on n.oid=t.typnamespace
+where n.nspname='public'
+  and t.typtype in ('e','d')
+
+union all
+
+-- 10) Views/materialized views in public that may depend on core tables.
+select
+  'VIEW',
+  schemaname || '.' || viewname,
+  definition
+from pg_views
+where schemaname='public'
+
+union all
+
+select
+  'MATERIALIZED VIEW',
+  schemaname || '.' || matviewname,
+  definition
+from pg_matviews
+where schemaname='public'
+
+union all
+
+-- 11) Installed extensions and versions.
+select
+  'EXTENSION',
+  extname,
+  extversion
+from pg_extension
+
 order by object_type, object_name;

@@ -91,14 +91,13 @@ BEGIN
     END IF;
   END LOOP;
 
-  IF position(
-    'quiz-answer' in coalesce((
-      SELECT qual FROM pg_policies
-      WHERE schemaname='public'
-        AND tablename='game_entries'
-        AND policyname='players read own or revealed game entries'
-    ),'')
-  ) = 0 THEN
+  IF coalesce((
+    SELECT strpos(coalesce(qual,''),'quiz-answer')
+    FROM pg_policies
+    WHERE schemaname='public'
+      AND tablename='game_entries'
+      AND policyname='players read own or revealed game entries'
+  ),0) = 0 THEN
     RAISE EXCEPTION 'Quiz answer entries must stay hidden until reveal';
   END IF;
 
@@ -118,8 +117,9 @@ BEGIN
     RAISE EXCEPTION 'Expected private game-data RLS policies were not created';
   END IF;
 
-  IF position(
-    'match_points' IN pg_get_functiondef('public.host_finish_match_game(uuid,jsonb)'::regprocedure)
+  IF strpos(
+    pg_get_functiondef('public.host_finish_match_game(uuid,jsonb)'::regprocedure),
+    'match_points'
   ) = 0 THEN
     RAISE EXCEPTION 'The final score RPC is not using the server-side scoring implementation';
   END IF;

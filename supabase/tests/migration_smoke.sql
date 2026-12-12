@@ -1206,6 +1206,16 @@ BEGIN
   PERFORM public.host_prepare_quiz_secret(v_game,1,'QZ-001');
 
   PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(v_game,1,'quiz-answer',jsonb_build_object('choice','9'));
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Quiz accepted an answer option that is not present in the question';
+  END IF;
+
   v_data := public.submit_game_entry(v_game,1,'quiz-answer',jsonb_build_object('choice','1'));
   IF v_data ->> 'is_correct' IS NOT NULL THEN
     RAISE EXCEPTION 'Quiz submission RPC leaked correctness before reveal';

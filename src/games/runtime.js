@@ -1,10 +1,16 @@
 import {
   hostStartMatchGame,
   hostSetGamePhase,
+  hostAutoSelectArtistWord,
   hostPauseMatchGame,
   submitGameEntry,
   hostSetGameSecret,
   hostPrepareFunnyCards,
+  hostPrepareDrawWordOptions,
+  hostPrepareBluffFact,
+  hostPrepareQuizSecret,
+  hostShowDrawHint,
+  hostRevealBluffStory,
   hostRevealGameRound,
   hostFinishMatchGame,
   hostAdvanceMatchGame
@@ -13,7 +19,7 @@ import { getGameDefinition } from './catalog.js'
 import {
   FUNNY_CATEGORIES,
   FUNNY_PROMPTS,
-  DRAW_WORDS,
+  DRAW_WORD_META,
   BLUFF_FACTS,
   QUIZ_QUESTIONS,
   WHAT_SCENARIOS,
@@ -156,7 +162,9 @@ function getHostAction(game, state) {
     ? { action: 'start-drawing', label: 'Начать рисование и угадывание' }
     : { action: 'wait', label: 'Ожидаем выбор художника', disabled: true }
   if (phase === 'drawing-guessing') return { action: 'reveal-round', label: 'Завершить раунд и раскрыть слово' }
-  if (phase === 'story') return { action: 'start-bluff-vote', label: 'Завершить рассказ и начать голосование' }
+  if (phase === 'story') return state.story_submitted
+    ? { action: 'start-bluff-vote', label: 'Показать историю и начать голосование' }
+    : { action: 'wait', label: 'Ожидаем историю рассказчика', disabled: true }
   if (phase === 'question') return { action: 'reveal-round', label: 'Завершить вопрос и показать ответ' }
   if (phase === 'hero-choice') return state.hero_choice_submitted
     ? { action: 'start-predictions', label: 'Открыть предсказания' }
@@ -171,7 +179,7 @@ function renderFunnyHost(snapshot) {
   const state = currentState(snapshot)
   const round = Number(state.round_no || 0)
   const judge = (snapshot.players || []).find((player) => player.id === state.judge_player_id)
-  const cards = state.vote_cards || []
+  const cards = snapshot.funnyVoteCards || state.vote_cards || []
   const prompt = FUNNY_PROMPTS.find((item) => item.id === state.prompt_id)
   const answersCount = entriesFor(snapshot, round, 'answer').length
   const cardsHtml = cards.map((card, index) =>
@@ -204,7 +212,8 @@ function renderDrawHost(snapshot) {
     content = '<div class="game-prompt-card"><span>ХУДОЖНИК</span><h2>' + h(artist ? artist.nickname : '') + '</h2><p>Получает три секретных слова. Остальные пока ждут.</p></div>'
   } else if (snapshot.currentGame.phase_key === 'drawing-guessing') {
     content = '<div class="game-prompt-card"><span>ЖИВОЙ ХОЛСТ</span><h2>' + h(artist ? artist.nickname : '') + ' рисует</h2>' +
-      drawing + '<p>Правильно угадали: ' + Number(state.correct_guess_count || guesses.length) + ' / ' + Math.max(0, snapshot.players.length - 1) + '</p></div>'
+      drawing + '<p>Правильно угадали: ' + Number(state.correct_guess_count || guesses.length) + ' / ' + Math.max(0, snapshot.players.length - 1) + '</p>' +
+      (state.hint_shown ? '<div class="game-public-note">ПОДСКАЗКА: ' + h(state.hint_text || '') + '</div>' : '') + '</div>'
   } else if (snapshot.currentGame.phase_key === 'round-results') {
     content = '<div class="game-prompt-card"><span>СЕКРЕТ РАСКРЫТ</span><h2>' + h((state.round_result && state.round_result.answer) || 'Рисунок завершён') + '</h2>' +
       drawing + '<p>' + h((state.round_result && state.round_result.description) || '') + '</p></div>'
@@ -222,7 +231,7 @@ function renderBluffHost(snapshot) {
   if (snapshot.currentGame.phase_key === 'story' || snapshot.currentGame.phase_key === 'vote') {
     content = '<div class="game-prompt-card"><span>ДЕЛО №' + String(state.round_no || 1).padStart(2, '0') + '</span><h2>' + h(state.question || '') + '</h2>' +
       '<p>Рассказчик: ' + h(storyteller ? storyteller.nickname : '') + '</p>' +
-      '<div class="game-public-note">' + (snapshot.currentGame.phase_key === 'story' ? 'Готовит объяснение. Секретная роль ему известна.' : 'Участники решают, было ли объяснение правдой или блефом.') + '</div></div>'
+      '<div class="game-public-note">' + (snapshot.currentGame.phase_key === 'story' ? 'Готовит объяснение. Секретная роль ему известна.' : '«' + h(state.story_text || '') + '»') + '</div></div>'
   } else if (snapshot.currentGame.phase_key === 'round-results') {
     content = '<div class="game-prompt-card"><span>РАЗОБЛАЧЕНИЕ</span><h2>' + h((state.round_result && state.round_result.role_label) || 'Роль раскрыта') + '</h2><p>' + h((state.round_result && state.round_result.description) || '') + '</p></div>'
   } else {
@@ -242,7 +251,7 @@ function renderQuizHost(snapshot) {
     return '<div class="quiz-live-board"><div class="quiz-question-top"><span>ВОПРОС ' + questionNo + '</span>' +
       (state.is_bonus ? '<strong>2× ХАОС</strong>' : '<em>БИП-БИП!</em>') + '</div><h2>' + h(state.question || '') + '</h2>' +
       '<div class="quiz-options-grid">' + options + '</div>' +
-      (snapshot.currentGame.phase_key === 'question-reveal' && q ? '<div class="quiz-correct-answer">ПРАВИЛЬНО: ' + h(q.options[q.correct]) + '<p>' + h(q.explanation) + '</p></div>' : '') +
+      (snapshot.currentGame.phase_key === 'question-reveal' && q ? '<div class="quiz-correct-answer">ПРАВИЛЬНО: ' + h(q.options[Number(state.correct_option)]) + '<p>' + h(state.revealed_explanation || '') + '</p></div>' : '') +
       '</div>'
   }
   return '<div class="quiz-live-board"><span>БИП ГОТОВ</span><h2>Большой квиз начинается!</h2><p>Пять, десять или пятнадцать вопросов — кто сегодня энциклопедия?</p></div>'
@@ -363,7 +372,7 @@ function renderPlayerFunny(snapshot, session, me) {
   }
   if (game.phase_key === 'vote') {
     if (!isJudge) return '<div class="game-player-wait"><h2>Судья выбирает победителя</h2><p>Карточки уже на большом экране. Сейчас узнаем автора самого смешного ответа.</p></div>'
-    const cards = (state.vote_cards || []).map((card,index) =>
+    const cards = (snapshot.funnyVoteCards || state.vote_cards || []).map((card,index) =>
       '<button class="funny-player-card" data-entry-choice="judge-vote" data-choice-field="card_token" data-choice-value="' + h(card.token) + '">' +
       '<span>' + String.fromCharCode(65+index) + '</span><p>' + h(card.text) + '</p></button>'
     ).join('')
@@ -386,7 +395,7 @@ function renderPlayerDraw(snapshot, session, me) {
   const guessEntry = entryFor(snapshot, round, session.playerId, 'guess')
   if (game.phase_key === 'word-selection') {
     if (!isArtist) return '<div class="game-player-wait"><h2>Художник выбирает слово</h2><p>Смотри на большой экран. Скоро начнётся гонка за угадывание!</p></div>'
-    const options = (state.word_option_ids || []).map((id) => DRAW_WORDS.find((word) => word.id === id)).filter(Boolean)
+    const options = snapshot.drawWordOptions || []
     return '<div class="game-player-task"><span>СЕКРЕТНОЕ СЛОВО</span><h2>Выбери, что будешь рисовать</h2><div class="game-word-options">' +
       options.map((word) => '<button class="game-word-button" data-word-id="' + h(word.id) + '"><strong>' + h(word.answer) + '</strong><small>' + h(word.difficulty) + '</small></button>').join('') +
       '</div><p>Остальные не увидят твой выбор. После выбора начнётся общий таймер.</p></div>'
@@ -407,8 +416,9 @@ function renderPlayerDraw(snapshot, session, me) {
     const correct = guessEntry && guessEntry.payload && guessEntry.payload.is_correct
     if (correct) return '<div class="game-player-wait game-guess-correct"><span>✓</span><h2>Ты угадал!</h2><p>Место и очки узнаешь после завершения раунда.</p></div>'
     return '<div class="game-player-task"><span>СМОТРИ НА БОЛЬШОЙ ЭКРАН</span><h2>Угадай, что нарисовано!</h2>' +
+      (state.hint_shown ? '<div class="game-public-note">ПОДСКАЗКА ОТ ГРИФА: ' + h(state.hint_text || '') + '</div>' : '') +
       renderTextEntry('guess','Твой вариант ответа…','Проверить',100,'') +
-      '<p>Попыток сколько угодно. Правильный ответ фиксируется по времени сервера.</p></div>'
+      '<p>Попыток сколько угодно. Правильный ответ фиксируется по времени сервера.</p></div>
   }
   if (game.phase_key === 'round-results' || game.phase_key === 'reveal') {
     return '<div class="game-player-wait"><h2>Рисунок раскрыт!</h2><p>' + h((state.round_result && state.round_result.description) || 'Посмотри результат на большом экране.') + '</p></div>'
@@ -424,20 +434,20 @@ function renderPlayerBluff(snapshot, session, me) {
   const roleEntry = entryFor(snapshot, round, session.playerId, 'private-role')
   const storyEntry = entryFor(snapshot, round, session.playerId, 'story')
   const ballotEntry = entryFor(snapshot, round, session.playerId, 'ballot')
-  const fact = BLUFF_FACTS.find((item) => item.id === state.fact_id)
+  const fact = state.revealed_fact || null
   if (game.phase_key === 'story') {
     if (!isStoryteller) return '<div class="game-player-wait"><h2>Слушай рассказчика</h2><p>Не подсказывай ему и готовься решить, правда это или блеф.</p></div>'
     if (!roleEntry) return '<div class="game-player-task"><span>ТВОЯ СЕКРЕТНАЯ РОЛЬ</span><h2>' + h(state.question || '') + '</h2>' +
       '<button class="game-action-primary" data-game-action="draw-bluff-role">Вытянуть тайную роль</button><p>Ты не узнаешь, какая карта достанется, пока не откроешь её.</p></div>'
     const truth = roleEntry.payload.role === 'truth'
     return '<div class="game-player-task"><span>' + (truth ? 'КАРТА: ПРАВДА' : 'КАРТА: БЛЕФ') + '</span><h2>' + h(state.question || '') + '</h2>' +
-      (truth ? '<div class="game-fact-card">' + h(fact ? fact.truth : '') + '</div><p>Перескажи факт своими словами, не зачитывай дословно.</p>' : '<p>Придумай убедительное объяснение. Твоя задача — заставить остальных поверить.</p>') +
+      (truth ? '<div class="game-fact-card">' + h(roleEntry.payload.truth || '') + '</div><p>Перескажи факт своими словами, не зачитывай дословно.</p>' : '<p>Придумай убедительное объяснение. Твоя задача — заставить остальных поверить.</p>') +
       renderTextEntry('story','Твоё объяснение…','Отправить историю',280,storyEntry && storyEntry.payload.text) + '</div>'
   }
   if (game.phase_key === 'vote') {
     if (isStoryteller) return '<div class="game-player-wait"><h2>Теперь слово за остальными</h2><p>Смотри, удастся ли тебе их обмануть.</p></div>'
     const picked = ballotEntry && ballotEntry.payload.choice
-    return '<div class="game-player-task"><span>ТВОЁ РЕШЕНИЕ</span><h2>Это правда или блеф?</h2><div class="game-ballot-grid">' +
+    return '<div class="game-player-task"><span>ТВОЁ РЕШЕНИЕ</span><h2>Это правда или блеф?</h2><div class="game-fact-card">«' + h(state.story_text || '') + '»</div><div class="game-ballot-grid">' +
       '<button class="game-ballot truth" data-entry-choice="ballot" data-choice-field="choice" data-choice-value="truth">ПРАВДА</button>' +
       '<button class="game-ballot bluff" data-entry-choice="ballot" data-choice-field="choice" data-choice-value="bluff">БЛЕФ</button></div>' +
       (picked ? '<p>Голос сохранён. Можно изменить до окончания времени.</p>' : '') + '</div>'
@@ -576,7 +586,6 @@ function startRoundData(snapshot) {
   if (game.game_key === 'draw-guess') {
     const artist = playerForRound(snapshot, roundNo)
     const difficulty = ['easy','medium','hard'][(roundNo - 1) % 3]
-    const options = pickRandom(DRAW_WORDS, 3, (word) => word.difficulty === difficulty)
     return {
       phase: 'word-selection',
       duration: 10,
@@ -586,7 +595,7 @@ function startRoundData(snapshot) {
         round_total: players.length,
         artist_player_id: artist && artist.id,
         difficulty,
-        word_option_ids: options.map((word) => word.id),
+        word_option_ids: [],
         word_ready: false,
         scores,
         used_content_ids: used
@@ -609,7 +618,8 @@ function startRoundData(snapshot) {
         question: fact.question,
         scores,
         used_content_ids: used
-      }
+      },
+      prepareBluffFactId: fact.id
     }
   }
   if (game.game_key === 'quiz-chaos') {
@@ -628,16 +638,18 @@ function startRoundData(snapshot) {
         options: question.options,
         is_bonus: questionNo % 5 === 0,
         category: question.category,
-        explanation: question.explanation,
         scores,
         used_content_ids: used
       },
-      secret: { secret_key: 'quiz-answer', payload: { correct_option: String(question.correct) } }
+      prepareQuizSecretId: question.id
     }
   }
   if (game.game_key === 'what-would-you-do') {
     const hero = playerForRound(snapshot, roundNo)
-    const scenario = pickRandom(WHAT_SCENARIOS, 1, (item) => !used.includes(item.id))[0] || WHAT_SCENARIOS[(roundNo - 1) % WHAT_SCENARIOS.length]
+    const adultMode = snapshot.room.settings && snapshot.room.settings.content_mode === '18plus'
+    const scenario = pickRandom(WHAT_SCENARIOS, 1, (item) =>
+      !used.includes(item.id) && (item.ageMode === 'all' || adultMode)
+    )[0] || pickRandom(WHAT_SCENARIOS,1,(item)=>item.ageMode === 'all')[0] || WHAT_SCENARIOS[0]
     used.push(scenario.id)
     return {
       phase: 'hero-choice',
@@ -666,7 +678,7 @@ function startRoundData(snapshot) {
         stage: 'signal',
         round_no: roundNo,
         round_total: rounds,
-        signal_at: Date.now() + signalDelay,
+        signal_delay_ms: signalDelay,
         scores,
         used_content_ids: used
       }
@@ -687,7 +699,8 @@ function calculateRound(snapshot, revealedEntries) {
   if (game.game_key === 'funny-answers') {
     const vote = revealedEntries.find((entry) => entry.entry_key === 'judge-vote' && entry.round_no === round)
     const cards = state.vote_cards || []
-    const selected = (vote && cards.find((card) => card.token === vote.payload.card_token)) || pickRandom(cards, 1)[0]
+    const selectedToken = (vote && vote.payload.card_token) || state.selected_card_token
+    const selected = (selectedToken && cards.find((card) => card.token === selectedToken)) || pickRandom(cards, 1)[0]
     const winningEntry = selected && revealedEntries.find((entry) => entry.card_token === selected.token)
     if (winningEntry) result[winningEntry.player_id] = 2
     title = 'Победил ответ ' + (selected ? String.fromCharCode(65 + cards.indexOf(selected)) : '—')
@@ -715,15 +728,16 @@ function calculateRound(snapshot, revealedEntries) {
     })
     if (state.storyteller_player_id) result[state.storyteller_player_id] = fooled
     title = role === 'truth' ? 'Это была ПРАВДА' : 'Это был БЛЕФ'
+    const revealedFact = state.revealed_fact || {}
     description = (story && story.payload.text ? '«' + story.payload.text + '» ' : '') +
-      'Рассказчик обманул ' + fooled + ' игроков.'
+      'Рассказчик обманул ' + fooled + ' игроков. ' + (revealedFact.truth || '') + ' ' + (revealedFact.explanation || '')
   } else if (game.game_key === 'quiz-chaos') {
     const answers = revealedEntries.filter((entry) => entry.round_no === round && entry.entry_key === 'quiz-answer')
     const award = state.is_bonus ? 200 : 100
     answers.forEach((entry) => { if (entry.payload.is_correct) result[entry.player_id] = award })
     const question = QUIZ_QUESTIONS.find((item) => item.id === state.question_id)
-    title = question ? question.options[question.correct] : 'Ответ раскрыт'
-    description = (question && question.explanation || '') + (state.is_bonus ? ' Бонусный вопрос: двойные очки!' : '')
+    title = question ? question.options[Number(state.correct_option)] : 'Ответ раскрыт'
+    description = (state.revealed_explanation || '') + (state.is_bonus ? ' Бонусный вопрос: двойные очки!' : '')
     answer = title
   } else if (game.game_key === 'what-would-you-do') {
     const heroEntry = revealedEntries.find((entry) => entry.round_no === round && entry.entry_key === 'hero-choice')
@@ -783,13 +797,16 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
   if (action === 'start-round') {
     const data = startRoundData(snapshot)
     await hostSetGamePhase(game.id, data.phase, data.duration, data.state)
-    if (data.secret) await hostSetGameSecret(game.id, data.state.round_no, data.secret.secret_key, data.secret.payload)
+    if (gameKey === 'draw-guess') await hostPrepareDrawWordOptions(game.id, data.state.round_no, data.state.difficulty)
+    if (data.prepareBluffFactId) await hostPrepareBluffFact(game.id, data.state.round_no, data.prepareBluffFactId)
+    if (data.prepareQuizSecretId) await hostPrepareQuizSecret(game.id, data.state.round_no, data.prepareQuizSecretId)
     await refresh()
     return
   }
   if (action === 'start-funny-answers') {
     const prompt = pickFunnyPrompt(state.category, state, snapshot)
     const nextState = Object.assign({}, state, {
+      used_content_ids: [...usedContent(state), prompt.id],
       stage: 'answer-writing',
       prompt_id: prompt.id,
       question: prompt.question,
@@ -801,8 +818,17 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
   }
   if (action === 'prepare-funny-vote') {
     const prompt = FUNNY_PROMPTS.find((item) => item.id === state.prompt_id) || FUNNY_PROMPTS[0]
-    const prepared = await hostPrepareFunnyCards(game.id, Number(state.round_no || 1), prompt.decoys)
-    const nextState = Object.assign({}, state, { stage:'vote', vote_cards:prepared.cards || [] })
+    if (!entriesFor(snapshot, Number(state.round_no || 1), 'answer').length) {
+      const noAnswer = Object.assign({}, state, {
+        stage:'round-results',
+        round_result:{ title:'Раунд без ответов', description:'Никто не отправил ответ. Очки не начисляются.', scores:{} }
+      })
+      await hostSetGamePhase(game.id, 'round-results', null, noAnswer, 'revealing')
+      await refresh()
+      return
+    }
+    await hostPrepareFunnyCards(game.id, Number(state.round_no || 1), prompt.decoys)
+    const nextState = Object.assign({}, state, { stage:'vote', vote_cards_ready:true })
     await hostSetGamePhase(game.id, 'vote', Number(game.settings && game.settings.vote_seconds || 20), nextState)
     await refresh()
     return
@@ -814,7 +840,9 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     return
   }
   if (action === 'start-bluff-vote') {
-    const nextState = Object.assign({}, state, { stage:'vote' })
+    await hostRevealBluffStory(game.id, Number(state.round_no || 1))
+    const revealedSnapshot = onRefresh ? await onRefresh() : snapshot
+    const nextState = Object.assign({}, currentState(revealedSnapshot || snapshot), { stage:'vote' })
     await hostSetGamePhase(game.id, 'vote', Number(game.settings && game.settings.vote_seconds || 20), nextState)
     await refresh()
     return
@@ -832,7 +860,8 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     const revealed = (freshSnapshot && freshSnapshot.gameEntries) || snapshot.gameEntries || []
     const roundResult = calculateRound(freshSnapshot || snapshot, revealed)
     const totals = aggregateScores(state, roundResult.scores)
-    const nextState = Object.assign({}, state, {
+    const revealedState = currentState(freshSnapshot || snapshot)
+    const nextState = Object.assign({}, revealedState, {
       stage: gameKey === 'quiz-chaos' ? 'question-reveal' : 'round-results',
       scores: totals,
       round_result: {
@@ -842,7 +871,8 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
         scores: roundResult.scores
       },
       selected_card_token: gameKey === 'funny-answers'
-        ? (((revealed.find((entry) => entry.round_no === Number(state.round_no || 1) && entry.entry_key === 'judge-vote') || {}).payload || {}).card_token || null)
+        ? (((revealed.find((entry) => entry.round_no === Number(state.round_no || 1) && entry.entry_key === 'judge-vote') || {}).payload || {}).card_token ||
+           ((freshSnapshot.currentGame && freshSnapshot.currentGame.public_state) || {}).selected_card_token || null)
         : null
     })
     const phase = gameKey === 'quiz-chaos' ? 'question-reveal' : 'round-results'
@@ -877,12 +907,30 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     return
   }
   if (action === 'skip-stage') {
+    if (gameKey === 'funny-answers' && game.phase_key === 'category-selection') {
+      const chosen = pickRandom(FUNNY_CATEGORIES, 1)[0]
+      await hostSetGamePhase(game.id,'category-selection',null,Object.assign({},state,{category:chosen.id,category_label:chosen.title,category_auto_selected:true}))
+      const refreshed = onRefresh ? await onRefresh() : snapshot
+      return runHostAction('start-funny-answers',refreshed || snapshot,session,onRefresh,onToast)
+    }
     if (gameKey === 'funny-answers' && game.phase_key === 'answer-writing') return runHostAction('prepare-funny-vote', snapshot, session, onRefresh, onToast)
     if (gameKey === 'funny-answers' && game.phase_key === 'vote') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
+    if (gameKey === 'draw-guess' && game.phase_key === 'word-selection') {
+      await hostAutoSelectArtistWord(game.id,Number(state.round_no || 1))
+      const refreshed = onRefresh ? await onRefresh() : snapshot
+      return runHostAction('start-drawing',refreshed || snapshot,session,onRefresh,onToast)
+    }
     if (gameKey === 'draw-guess' && game.phase_key === 'drawing-guessing') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
-    if (gameKey === 'bluff-master' && game.phase_key === 'story') return runHostAction('start-bluff-vote', snapshot, session, onRefresh, onToast)
+    if (gameKey === 'bluff-master' && game.phase_key === 'story') {
+      if (state.story_submitted) return runHostAction('start-bluff-vote',snapshot,session,onRefresh,onToast)
+      return runHostAction('reveal-round',snapshot,session,onRefresh,onToast)
+    }
     if (gameKey === 'bluff-master' && game.phase_key === 'vote') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'quiz-chaos' && game.phase_key === 'question') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
+    if (gameKey === 'what-would-you-do' && game.phase_key === 'hero-choice') {
+      if (state.hero_choice_submitted) return runHostAction('start-predictions',snapshot,session,onRefresh,onToast)
+      return runHostAction('reveal-round',snapshot,session,onRefresh,onToast)
+    }
     if (gameKey === 'what-would-you-do' && game.phase_key === 'predictions') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     if (gameKey === 'reaction-battle' && game.phase_key === 'signal') return runHostAction('reveal-round', snapshot, session, onRefresh, onToast)
     return notify('Для этого этапа нет отдельного действия пропуска.', 'error')
@@ -1020,21 +1068,26 @@ function bindReaction(root, context) {
   const button = root.querySelector('[data-reaction-press]')
   if (!button) return
   const state = currentState(context.snapshot)
-  const signalAt = Number(state.signal_at || Date.now())
+  const phaseStart = context.snapshot.currentGame.phase_started_at
+    ? new Date(context.snapshot.currentGame.phase_started_at).getTime()
+    : Date.now()
+  const signalAt = phaseStart + Number(state.signal_delay_ms || 1800)
+  let signalPerformanceAt = null
   const activate = () => {
+    signalPerformanceAt = performance.now()
     button.classList.add('is-armed')
     button.textContent = 'ЖМИ!'
   }
-  if (Date.now() >= signalAt) activate()
-  else window.setTimeout(activate, Math.max(0, signalAt - Date.now()))
+  const delay = Math.max(0, signalAt - Date.now())
+  if (delay === 0) activate()
+  else window.setTimeout(activate, delay)
   button.addEventListener('click',async () => {
     if (button.disabled) return
     button.disabled = true
-    const now = Date.now()
-    const falseStart = now < signalAt
+    const falseStart = signalPerformanceAt === null
     const reaction = {
       false_start: falseStart,
-      reaction_ms: falseStart ? null : Math.max(0,Math.round(now - signalAt))
+      reaction_ms: falseStart ? null : Math.max(0, Math.round(performance.now() - signalPerformanceAt))
     }
     try {
       await submitGameEntry(context.snapshot.currentGame.id,currentRound(context.snapshot),'reaction-result',reaction)
@@ -1106,14 +1159,12 @@ export function bindGameRuntime(root, context) {
   })
   root.querySelectorAll('[data-word-id]').forEach((button) => {
     button.addEventListener('click',async () => {
-      const word = DRAW_WORDS.find((item) => item.id === button.getAttribute('data-word-id'))
-      if (!word) return
+      const wordId = button.getAttribute('data-word-id')
+      if (!wordId) return
       button.disabled = true
       try {
         await submitGameEntry(context.snapshot.currentGame.id,currentRound(context.snapshot),'secret-word',{
-          answer:word.answer,
-          accepted_answers:word.accepted,
-          word_id:word.id
+          word_id:wordId
         })
         if (context.onToast) context.onToast('Секретное слово выбрано. Жди начала рисования.','success')
         if (context.onRefresh) await context.onRefresh()
@@ -1125,6 +1176,24 @@ export function bindGameRuntime(root, context) {
   })
   bindCanvas(root,context)
   bindReaction(root,context)
+
+  if (context.session.role === 'host' &&
+      context.snapshot.currentGame.game_key === 'draw-guess' &&
+      context.snapshot.currentGame.phase_key === 'drawing-guessing' &&
+      !currentState(context.snapshot).hint_shown &&
+      context.snapshot.room.settings?.game_options?.draw_hints) {
+    const phase = context.snapshot.currentGame
+    const halfAt = new Date(phase.phase_started_at).getTime() + Number(phase.phase_duration_seconds || 0) * 500
+    const delay = Math.max(0, halfAt - Date.now())
+    window.setTimeout(async () => {
+      try {
+        await hostShowDrawHint(phase.id, currentRound(context.snapshot))
+        if (context.onRefresh) await context.onRefresh()
+      } catch (error) {
+        if (context.onToast) context.onToast(error.message || 'Не удалось показать подсказку.', 'error')
+      }
+    }, delay)
+  }
 }
 
 export async function runHostGameAction(action,snapshot,session,onRefresh,onToast) {

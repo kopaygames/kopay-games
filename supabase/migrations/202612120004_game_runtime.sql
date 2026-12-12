@@ -2537,7 +2537,7 @@ begin
     do update set payload=excluded.payload;
   end if;
 
-  return v_schedule;
+  return v_schedule || jsonb_build_object('server_now',clock_timestamp());
 end;
 $reaction_schedule$;
 

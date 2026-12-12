@@ -1929,10 +1929,17 @@ returns boolean
 language sql
 immutable
 set search_path = public, pg_temp
-as $$
-  select lower(regexp_replace(coalesce(p_text,''), '[^а-яёa-z0-9]', '', 'g'))
-    !~ '(бля|сука|хуй|пизд|еба|ебл|нах|уеб|долбо|мудил)'
-$$;
+as $
+  select coalesce(p_text,'') !~* (
+    '(^|[^а-яёa-z0-9])' ||
+    '(бля(д[ьи]?|т[ьи]?)?|сука|сучк[аеиу]|хуй|хуя|хуе|хуи|хую|' ||
+    'пизд[а-яёa-z0-9]*|[её]б[а-яёa-z0-9]*|уеб[а-яёa-z0-9]*|' ||
+    'долбо[а-яёa-z0-9]*|мудил[а-яёa-z0-9]*|нахуй|нахуя|нахер|похуй|' ||
+    'хер[а-яёa-z0-9]*|fuck[а-яёa-z0-9]*|shit[а-яёa-z0-9]*|' ||
+    'bitch[а-яёa-z0-9]*|asshole[а-яёa-z0-9]*|motherfucker[а-яёa-z0-9]*)' ||
+    '([^а-яёa-z0-9]|$)'
+  )
+$;
 
 revoke all on function public.game_text_is_clean(text) from public, anon;
 grant execute on function public.game_text_is_clean(text) to authenticated;

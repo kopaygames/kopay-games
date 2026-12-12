@@ -11,9 +11,11 @@ import {
   heartbeatRoom,
   leaveRoom,
   closeRoom,
-  watchRoom
+  watchRoom,
+  hostSetRoomGameOptions
 } from './core/room-api.js'
 import { signInAsGuest } from './lib/supabase.js'
+import { renderGameHost, renderGamePlayer, bindGameRuntime } from './games/runtime.js'
 
 const games = [
   { key: 'funny-answers', n: '01', title: 'Смешные ответы', type: 'КОМЕДИЯ', desc: 'Придумай самый неожиданный ответ.', color: 'violet', icon: '✳' },
@@ -113,7 +115,10 @@ function renderHome() {
 function openRoomModal(mode) {
   const isHost = mode === 'host'
   const extraField = isHost
-    ? '<label class="field-label">МАКСИМУМ ИГРОКОВ<select name="maxPlayers" class="field-input"><option value="4">4 игрока</option><option value="3">3 игрока</option><option value="2">2 игрока</option></select></label>'
+    ? '<label class="field-label">МАКСИМУМ ИГРОКОВ<select name="maxPlayers" class="field-input"><option value="4">4 игрока</option><option value="3">3 игрока</option><option value="2">2 игрока</option></select></label>' +
+      '<label class="field-label">ВОЗРАСТНОЙ КОНТЕНТ<select name="contentMode" id="content-mode" class="field-input"><option value="all">Без 18+ — подходит для смешанной компании</option><option value="18plus">18+ — взрослые шутки и провокационные темы</option></select><small class="field-help">(Содержит взрослые шутки, сексуальные намёки и провокационные темы без графических описаний.)</small></label>' +
+      '<label class="checkbox-field"><input type="checkbox" name="drawHints" checked /><span>Подсказки в «Нарисуй и угадай»</span></label>' +
+      '<label class="checkbox-field" id="host-age-confirm-wrap" hidden><input type="checkbox" name="hostAgeConfirm" /><span>Мне исполнилось 18 лет</span></label>'
     : '<label class="field-label">КОД КОМНАТЫ<input name="code" id="room-code-input" class="field-input code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required /></label>'
 
   app.insertAdjacentHTML('beforeend',
@@ -132,6 +137,14 @@ function openRoomModal(mode) {
   const form = document.querySelector('#room-form')
   document.querySelector('#close-modal').addEventListener('click', function () { modal.remove() })
   modal.addEventListener('click', function (event) { if (event.target === modal) modal.remove() })
+
+  const contentModeSelect = document.querySelector('#content-mode')
+  const hostAgeConfirmWrap = document.querySelector('#host-age-confirm-wrap')
+  if (contentModeSelect && hostAgeConfirmWrap) {
+    contentModeSelect.addEventListener('change', function () {
+      hostAgeConfirmWrap.hidden = contentModeSelect.value !== '18plus'
+    })
+  }
 
   const codeInput = document.querySelector('#room-code-input')
   if (codeInput) {
@@ -153,6 +166,10 @@ function openRoomModal(mode) {
       errorBox.textContent = 'Имя должно содержать от 1 до 20 символов.'
       return
     }
+    if (isHost && formData.get('contentMode') === '18plus' && !formData.get('hostAgeConfirm')) {
+      errorBox.textContent = 'Для режима 18+ подтверди, что тебе исполнилось 18 лет.'
+      return
+    }
 
     isBusy = true
     submitButton.disabled = true
@@ -163,6 +180,14 @@ function openRoomModal(mode) {
       const result = isHost
         ? await createRoom(nickname, Number(formData.get('maxPlayers') || 4))
         : await joinRoom(String(formData.get('code') || '').trim(), nickname)
+
+      if (isHost) {
+        await hostSetRoomGameOptions(
+          result.room_id,
+          String(formData.get('contentMode') || 'all'),
+          { draw_hints: Boolean(formData.get('drawHints')) }
+        )
+      }
 
       modal.remove()
       await enterRoom(result, nickname, isHost ? 'host' : 'player')
@@ -181,11 +206,18 @@ async function enterRoom(result, nickname, role) {
     roomId: result.room_id,
     playerId: role === 'player' ? result.player_id : null,
     role,
-    nickname
+    nickname,
+    roomCode: result.room_code || null,
+    ageConfirmed: role === 'host'
   }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
   selectedVoteGames = []
   await refreshRoom()
+  roomSession.roomCode = roomSnapshot.room.code
+  if (role === 'player') {
+    roomSession.ageConfirmed = roomSnapshot.room.settings?.content_mode !== '18plus' ||
+      localStorage.getItem('kg-age-confirmed:' + roomSession.roomCode) === 'true'
+  }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
   renderRoom()
   startRoomServices()
 }
@@ -235,8 +267,22 @@ function stopRoomServices() {
 }
 
 function updateVisibleClock() {
+  if (!roomSnapshot) return
+  const worldClock = document.querySelector('[data-game-clock]')
+  if (worldClock && roomSnapshot.currentGame) {
+    const activeGame = roomSnapshot.currentGame
+    if (activeGame.phase_paused_at) worldClock.textContent = 'ПАУЗА'
+    else if (activeGame.phase_started_at && activeGame.phase_duration_seconds) {
+      const remaining = Math.max(0, Math.ceil((
+        new Date(activeGame.phase_started_at).getTime() +
+        Number(activeGame.phase_duration_seconds) * 1000 -
+        Date.now()
+      ) / 1000))
+      worldClock.textContent = String(Math.floor(remaining / 60)).padStart(2, '0') + ':' + String(remaining % 60).padStart(2, '0')
+    }
+  }
   const node = document.querySelector('[data-phase-clock]')
-  if (!node || !roomSnapshot) return
+  if (!node) return
   const active = roomSnapshot.selectedGames.find(function (game) {
     return game.phase_started_at && game.phase_duration_seconds
   })
@@ -351,9 +397,11 @@ function renderHostRoom() {
     stagePanel = '<section class="host-panel"><div class="eyebrow">LIVE VOTING</div><h2>ГОЛОСОВАНИЕ ИГРОКОВ</h2><p class="panel-description">Ты не голосуешь — только наблюдаешь за выбором игроков и управляешь переходом дальше.</p>' +
       renderVoteSummary() + '<button class="primary host-main-action" id="finalize-votes" ' + (votingFinished ? '' : 'disabled') + '>Подвести итоги и выбрать 5 игр <span>↗</span></button>' +
       '<div class="ready-hint">' + (votingFinished ? 'Все игроки проголосовали.' : 'Ожидаем голоса всех подключённых игроков.') + '</div></section>'
+  } else if (match && match.status === 'in_progress' && roomSnapshot.currentGame) {
+    stagePanel = renderGameHost(roomSnapshot)
   } else if (match && (match.status === 'in_progress' || match.status === 'finished')) {
     stagePanel = '<section class="host-panel"><div class="eyebrow">MATCH LINE-UP</div><h2>ПРОГРАММА МАТЧА</h2>' +
-      '<p class="panel-description">Пять игр выбраны. HOST управляет большим экраном; игроки отвечают со своих телефонов. Следующий этап — игровые экраны и механики.</p>' +
+      '<p class="panel-description">Игры выбраны. Ожидаем игровую сцену или подводим итоги матча.</p>' +
       '<div class="selected-game-list">' + renderSelectedGames() + '</div></section>'
   } else {
     stagePanel = '<section class="host-panel host-waiting"><div class="eyebrow">HOST CONTROL ROOM</div><h2>ТЫ — ВЕДУЩИЙ</h2>' +
@@ -435,6 +483,19 @@ function renderHostRoom() {
     })
   }
 
+  if (match && match.status === 'in_progress' && roomSnapshot.currentGame) {
+    bindGameRuntime(app, {
+      snapshot: roomSnapshot,
+      session: roomSession,
+      onRefresh: async function () {
+        await refreshRoom()
+        renderRoom()
+        return roomSnapshot
+      },
+      onToast: showToast
+    })
+  }
+
   updateVisibleClock()
 }
 
@@ -456,7 +517,13 @@ function renderPlayerRoom() {
   const match = roomSnapshot.match
 
   let panel = ''
-  if (room.status === 'closed') {
+  const ageBlocked = room.settings?.content_mode === '18plus' && !roomSession.ageConfirmed
+  if (ageBlocked) {
+    panel = '<section class="lobby-panel age-gate-panel"><div class="eyebrow">18+ CONTENT</div><h2>ПОДТВЕРДИ ВОЗРАСТ</h2>' +
+      '<p>Эта комната содержит взрослые шутки, сексуальные намёки и провокационные темы. Чтобы продолжить, подтверди, что тебе исполнилось 18 лет.</p>' +
+      '<label class="checkbox-field"><input type="checkbox" id="age-gate-confirm" /><span>Мне исполнилось 18 лет</span></label>' +
+      '<button class="primary" id="age-gate-continue" disabled>Продолжить</button></section>'
+  } else if (room.status === 'closed') {
     panel = '<section class="lobby-panel"><div class="eyebrow">ROOM CLOSED</div><h2>КОМНАТА ЗАКРЫТА</h2><p>Ведущий завершил эту комнату.</p></section>'
   } else if (match && match.status === 'voting') {
     const voteCards = games.map(function (game) {
@@ -470,10 +537,17 @@ function renderPlayerRoom() {
       '<div class="vote-grid">' + voteCards + '</div><div class="vote-actions"><span class="vote-counter">ВЫБРАНО: ' + selectedVoteGames.length + ' / 5</span>' +
       '<button class="primary" id="submit-votes" ' + (selectedVoteGames.length < 1 ? 'disabled' : '') + '>Отправить голос <span>↗</span></button></div>' +
       (roomSnapshot.myVotes.length ? '<div class="vote-note">Твой голос сохранён. Можно изменить выбор и отправить заново.</div>' : '') + '</section>'
-  } else if (match && (match.status === 'in_progress' || match.status === 'finished')) {
-    panel = '<section class="lobby-panel"><div class="eyebrow">MATCH LINE-UP</div><h2>МАТЧ СКОРО НАЧНЁТСЯ</h2>' +
-      '<p>Пять игр выбраны. Следи за большим экраном HOST — игровые задания и таймеры появятся там.</p>' +
-      '<div class="selected-game-list">' + renderSelectedGames() + '</div></section>'
+  } else if (match && match.status === 'in_progress' && roomSnapshot.currentGame) {
+    panel = renderGamePlayer(roomSnapshot, roomSession)
+  } else if (match && match.status === 'finished') {
+    const totals = (roomSnapshot.gameResults || []).reduce(function (acc, item) {
+      acc[item.player_id] = Number(acc[item.player_id] || 0) + Number(item.match_points || 0)
+      return acc
+    }, {})
+    panel = '<section class="lobby-panel"><div class="eyebrow">MATCH COMPLETE</div><h2>МАТЧ ЗАВЕРШЁН!</h2><p>Все мини-игры сыграны. Итоговый рейтинг:</p>' +
+      '<div class="game-final-scores">' + players.slice().sort(function (a,b) { return Number(totals[b.id]||0)-Number(totals[a.id]||0) }).map(function (player,index) {
+        return '<div class="game-score-row"><span class="game-score-rank">' + (index+1) + '</span><strong>' + escapeHtml(player.nickname) + '</strong><b>' + Number(totals[player.id]||0) + ' MP</b></div>'
+      }).join('') + '</div></section>'
   } else {
     panel = '<section class="lobby-panel"><div class="eyebrow">PLAYER CONTROLLER</div><h2>' + (me.is_ready ? 'ТЫ ГОТОВ!' : 'ЖДЁМ СТАРТА') + '</h2>' +
       '<p>Когда все участники будут готовы, ведущий запустит голосование. Игровое место занимает только твой телефон.</p>' +
@@ -495,6 +569,19 @@ function renderPlayerRoom() {
 
   document.querySelector('#home-brand').addEventListener('click', function (event) { event.preventDefault(); handleLeaveRoom() })
   document.querySelector('#leave-room').addEventListener('click', handleLeaveRoom)
+
+  const ageGateConfirm = document.querySelector('#age-gate-confirm')
+  const ageGateContinue = document.querySelector('#age-gate-continue')
+  if (ageGateConfirm && ageGateContinue) {
+    ageGateConfirm.addEventListener('change', function () { ageGateContinue.disabled = !ageGateConfirm.checked })
+    ageGateContinue.addEventListener('click', function () {
+      roomSession.ageConfirmed = true
+      localStorage.setItem('kg-age-confirmed:' + roomSession.roomCode, 'true')
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
+      renderRoom()
+    })
+  }
+
   document.querySelectorAll('[data-game-key]').forEach(function (button) {
     button.addEventListener('click', function () {
       const key = button.getAttribute('data-game-key')
@@ -505,6 +592,19 @@ function renderPlayerRoom() {
       renderRoom()
     })
   })
+
+  if (!ageBlocked && match && match.status === 'in_progress' && roomSnapshot.currentGame) {
+    bindGameRuntime(app, {
+      snapshot: roomSnapshot,
+      session: roomSession,
+      onRefresh: async function () {
+        await refreshRoom()
+        renderRoom()
+        return roomSnapshot
+      },
+      onToast: showToast
+    })
+  }
 
   const readyButton = document.querySelector('#toggle-ready')
   if (readyButton) {
@@ -579,10 +679,17 @@ async function restoreSavedRoom() {
       roomId: parsed.roomId,
       playerId: parsed.role === 'host' || parsed.isHost ? null : parsed.playerId,
       role: parsed.role === 'host' || parsed.isHost ? 'host' : 'player',
-      nickname: parsed.nickname || ''
+      nickname: parsed.nickname || '',
+      ageConfirmed: parsed.role === 'host' || parsed.isHost,
+      roomCode: parsed.roomCode || null
+    }
+    await refreshRoom()
+    roomSession.roomCode = roomSnapshot.room.code
+    if (roomSession.role === 'player') {
+      roomSession.ageConfirmed = roomSnapshot.room.settings?.content_mode !== '18plus' ||
+        localStorage.getItem('kg-age-confirmed:' + roomSession.roomCode) === 'true'
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(roomSession))
-    await refreshRoom()
     if (roomSnapshot.room.status === 'closed') {
       localStorage.removeItem(STORAGE_KEY)
       roomSession = null

@@ -838,6 +838,7 @@ declare
   v_room_id uuid;
   v_player_count integer;
   v_real_count integer;
+  v_decoys text[] := p_decoys;
   v_cards jsonb := '[]'::jsonb;
   v_entry record;
   v_token uuid;
@@ -855,7 +856,17 @@ begin
     raise exception 'Only the HOST can prepare anonymous answer cards';
   end if;
 
-  if coalesce(array_length(p_decoys,1),0) < 1 then
+  if coalesce(array_length(v_decoys,1),0) < 1 then
+    select array_agg(decoy.value)
+    into v_decoys
+    from public.game_secrets gs
+    cross join lateral jsonb_array_elements_text(gs.payload -> 'decoys') decoy(value)
+    where gs.match_game_id=p_match_game_id
+      and gs.round_no=p_round_no
+      and gs.secret_key='funny-prompt';
+  end if;
+
+  if coalesce(array_length(v_decoys,1),0) < 1 then
     raise exception 'At least one decoy answer is required';
   end if;
 
@@ -900,7 +911,7 @@ begin
 
   v_needed := greatest(1, v_player_count - jsonb_array_length(v_cards));
   for v_index in 1..v_needed loop
-    v_decoy := p_decoys[1 + floor(random() * array_length(p_decoys,1))::integer];
+    v_decoy := v_decoys[1 + floor(random() * array_length(v_decoys,1))::integer];
     v_cards := v_cards || jsonb_build_array(jsonb_build_object(
       'token', gen_random_uuid(),
       'text', v_decoy,
@@ -1948,7 +1959,7 @@ begin
   join public.rooms r on r.id=m.room_id
   where mg.id=p_match_game_id
     and mg.game_key='funny-answers'
-    and mg.phase_key='answer-writing'
+    and mg.phase_key='category-selection'
     and mg.status='active'
     and r.settings ->> 'content_mode'='18plus';
 
@@ -1988,7 +1999,7 @@ begin
   on conflict(match_game_id,round_no,secret_key)
   do update set payload=excluded.payload;
 
-  return v_payload;
+  return v_payload - 'decoys';
 end;
 $;
 
@@ -2011,7 +2022,7 @@ begin
   join public.rooms r on r.id=m.room_id
   where mg.id=p_match_game_id
     and mg.game_key='what-would-you-do'
-    and mg.phase_key='setup'
+    and mg.phase_key in ('setup','round-results')
     and mg.status='active'
     and r.settings ->> 'content_mode'='18plus';
 

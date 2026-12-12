@@ -754,8 +754,10 @@ function calculateRound(snapshot, revealedEntries) {
     const ballots = revealedEntries.filter((entry) => entry.round_no === round && entry.entry_key === 'ballot')
     let persuaded = 0
     ballots.forEach((entry) => {
-      if (entry.payload.choice === role) result[entry.player_id] += 2
-      if (entry.payload.choice === 'truth') persuaded += 1
+      if (entry.payload.choice === role) {
+        result[entry.player_id] += 2
+        persuaded += 1
+      }
     })
     if (state.storyteller_player_id) result[state.storyteller_player_id] = persuaded
     title = role === 'truth' ? 'Это была ПРАВДА' : 'Это был БЛЕФ'

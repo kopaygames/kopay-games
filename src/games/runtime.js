@@ -252,9 +252,13 @@ function renderQuizHost(snapshot) {
       '<div class="quiz-option"><b>' + String.fromCharCode(65 + index) + '</b><span>' + h(option) + '</span></div>'
     ).join('')
     const q = QUIZ_QUESTIONS.find((item) => item.id === state.question_id)
+    const answerProgress = Number(state.quiz_answer_count || 0)
+    const progress = snapshot.currentGame.phase_key === 'question'
+      ? '<div class="game-public-note">ОТВЕТОВ ПОЛУЧЕНО: ' + answerProgress + ' / ' + snapshot.players.length + '</div>'
+      : ''
     return '<div class="quiz-live-board"><div class="quiz-question-top"><span>ВОПРОС ' + questionNo + '</span>' +
       (state.is_bonus ? '<strong>2× ХАОС</strong>' : '<em>БИП-БИП!</em>') + '</div><h2>' + h(state.question || '') + '</h2>' +
-      '<div class="quiz-options-grid">' + options + '</div>' +
+      '<div class="quiz-options-grid">' + options + '</div>' + progress +
       (snapshot.currentGame.phase_key === 'question-reveal' && q ? '<div class="quiz-correct-answer">ПРАВИЛЬНО: ' + h(q.options[Number(state.correct_option)]) + '<p>' + h(state.revealed_explanation || '') + '</p></div>' : '') +
       '</div>'
   }

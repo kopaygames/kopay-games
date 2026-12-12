@@ -58,6 +58,12 @@ create table if not exists public.game_secrets (
 create index if not exists game_secrets_match_round_idx
   on public.game_secrets(match_game_id, round_no);
 
+alter table public.game_secrets
+  drop constraint if exists game_secrets_secret_key_check;
+alter table public.game_secrets
+  add constraint game_secrets_secret_key_check
+  check (secret_key in ('quiz-answer','bluff-fact'));
+
 alter table public.game_entries enable row level security;
 alter table public.game_secrets enable row level security;
 
@@ -617,6 +623,13 @@ begin
   end if;
 
   if p_entry_key = 'private-role' then
+    select payload into v_existing
+    from public.game_entries
+    where match_game_id=p_match_game_id and round_no=p_round_no
+      and player_id=v_player_id and entry_key='private-role';
+    if v_existing is not null then
+      return jsonb_build_object('role',v_existing ->> 'role','already_assigned',true);
+    end if;
     select payload into v_secret
     from public.game_secrets
     where match_game_id=p_match_game_id and round_no=p_round_no and secret_key='bluff-fact';

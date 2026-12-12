@@ -483,8 +483,8 @@ begin
     raise exception 'Invalid phase key';
   end if;
 
-  if p_duration_seconds not between 1 and 600 then
-    raise exception 'Phase duration must be between 1 and 600 seconds';
+  if p_duration_seconds not between 3 and 300 then
+    raise exception 'Phase duration must be between 3 and 300 seconds';
   end if;
 
   select m.room_id into v_room_id

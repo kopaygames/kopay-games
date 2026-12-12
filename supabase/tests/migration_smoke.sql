@@ -336,7 +336,7 @@ END;
 $$;
 
 -- The match trigger must refuse an 18+ match when any connected participant has not confirmed.
-DO $$
+DO $age_smoke$
 DECLARE
   v_host uuid := gen_random_uuid();
   v_player_user uuid := gen_random_uuid();
@@ -366,7 +366,7 @@ BEGIN
 
   INSERT INTO public.matches(room_id,status) VALUES(v_room,'voting');
 END;
-$;
+$age_smoke$;
 
 
 -- A timed-out hero still gets a private, valid server-selected option, then

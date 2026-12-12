@@ -590,6 +590,16 @@ begin
     raise exception 'Нецензурная лексика запрещена. Попробуй другую формулировку.';
   end if;
 
+  -- Enforce the answer limit on the server, not only in the phone interface.
+  -- This prevents oversized entries from bypassing the 160-character UI limit.
+  if p_entry_key = 'answer' then
+    v_text := btrim(coalesce(p_payload ->> 'text',''));
+    if char_length(v_text) not between 1 and 160 then
+      raise exception 'Ответ должен содержать от 1 до 160 символов';
+    end if;
+    p_payload := jsonb_build_object('text', v_text);
+  end if;
+
   if p_entry_key = 'guess' then
     v_text := btrim(coalesce(p_payload ->> 'text',''));
     if char_length(v_text) not between 1 and 100 then

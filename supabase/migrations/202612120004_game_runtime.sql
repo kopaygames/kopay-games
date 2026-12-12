@@ -707,6 +707,10 @@ begin
     update public.match_games
     set public_state = public_state || jsonb_build_object('hero_choice_submitted', true)
     where id = p_match_game_id;
+  elsif p_entry_key = 'story' then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object('story_submitted', true)
+    where id = p_match_game_id;
   elsif p_entry_key = 'answer' then
     update public.match_games
     set public_state = jsonb_set(

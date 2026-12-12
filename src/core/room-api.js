@@ -66,6 +66,9 @@ export async function getRoomSnapshot(roomId, playerId, isHost = false) {
   let myVotes = []
   let allVotes = []
   let selectedGames = []
+  let currentGame = null
+  let gameEntries = []
+  let gameResults = []
 
   if (match?.status === 'voting') {
     let votesQuery = supabase
@@ -88,12 +91,34 @@ export async function getRoomSnapshot(roomId, playerId, isHost = false) {
   if (match?.status === 'in_progress' || match?.status === 'finished') {
     const gamesResult = await supabase
       .from('match_games')
-      .select('id, game_key, position, status, settings, phase_key, phase_started_at, phase_duration_seconds')
+      .select('id, game_key, position, status, settings, phase_key, phase_started_at, phase_duration_seconds, phase_paused_at, paused_remaining_seconds, public_state, started_at, finished_at')
       .eq('match_id', match.id)
       .order('position', { ascending: true })
 
     if (gamesResult.error) throw gamesResult.error
     selectedGames = gamesResult.data || []
+    currentGame = selectedGames.find((game) => game.position === match.current_game_position) || selectedGames[0] || null
+
+    if (selectedGames.length) {
+      const matchGameIds = selectedGames.map((game) => game.id)
+      const resultsResult = await supabase
+        .from('player_game_results')
+        .select('match_game_id, player_id, points, match_points, result_data')
+        .in('match_game_id', matchGameIds)
+      if (resultsResult.error) throw resultsResult.error
+      gameResults = resultsResult.data || []
+    }
+
+    if (currentGame) {
+      const entriesResult = await supabase
+        .from('game_entries')
+        .select('id, match_game_id, round_no, player_id, entry_key, payload, card_token, is_revealed, submitted_at, updated_at')
+        .eq('match_game_id', currentGame.id)
+        .order('round_no', { ascending: true })
+        .order('submitted_at', { ascending: true })
+      if (entriesResult.error) throw entriesResult.error
+      gameEntries = entriesResult.data || []
+    }
   }
 
   return {
@@ -102,7 +127,10 @@ export async function getRoomSnapshot(roomId, playerId, isHost = false) {
     match,
     myVotes,
     allVotes,
-    selectedGames
+    selectedGames,
+    currentGame,
+    gameEntries,
+    gameResults
   }
 }
 
@@ -158,6 +186,101 @@ export async function startMatchGamePhase(matchGameId, phaseKey, durationSeconds
     p_match_game_id: matchGameId,
     p_phase_key: phaseKey,
     p_duration_seconds: durationSeconds
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostStartMatchGame(matchId) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_start_match_game', {
+    p_match_id: matchId
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostSetGamePhase(matchGameId, phaseKey, durationSeconds, publicState, gameStatus = 'active') {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_set_game_phase', {
+    p_match_game_id: matchGameId,
+    p_phase_key: phaseKey,
+    p_duration_seconds: durationSeconds == null ? null : durationSeconds,
+    p_public_state: publicState || {},
+    p_game_status: gameStatus
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostPauseMatchGame(matchGameId, paused) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_pause_match_game', {
+    p_match_game_id: matchGameId,
+    p_paused: paused
+  })
+  if (error) throw error
+  return data
+}
+
+export async function submitGameEntry(matchGameId, roundNo, entryKey, payload) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('submit_game_entry', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo,
+    p_entry_key: entryKey,
+    p_payload: payload || {}
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostSetGameSecret(matchGameId, roundNo, secretKey, payload) {
+  ensureSupabase()
+  const { error } = await supabase.rpc('host_set_game_secret', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo,
+    p_secret_key: secretKey,
+    p_payload: payload || {}
+  })
+  if (error) throw error
+}
+
+export async function hostPrepareFunnyCards(matchGameId, roundNo, decoys) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_prepare_funny_cards', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo,
+    p_decoys: decoys
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostRevealGameRound(matchGameId, roundNo) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_reveal_game_round', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostFinishMatchGame(matchGameId, results) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_finish_match_game', {
+    p_match_game_id: matchGameId,
+    p_results: results
+  })
+  if (error) throw error
+  return data
+}
+
+export async function hostAdvanceMatchGame(matchId) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_advance_match_game', {
+    p_match_id: matchId
   })
   if (error) throw error
   return data
@@ -219,6 +342,16 @@ export function watchRoom(roomId, onChange, onStatus) {
       event: '*',
       schema: 'public',
       table: 'match_game_votes'
+    }, onChange)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'game_entries'
+    }, onChange)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'player_game_results'
     }, onChange)
     .subscribe((status) => {
       if (onStatus) onStatus(status)

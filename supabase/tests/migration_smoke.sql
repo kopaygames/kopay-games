@@ -63,8 +63,7 @@ BEGIN
   END IF;
 
   IF position(
-    'scored_server_side',
-    pg_get_functiondef('public.host_finish_match_game(uuid,jsonb)'::regprocedure)
+    'match_points' IN pg_get_functiondef('public.host_finish_match_game(uuid,jsonb)'::regprocedure)
   ) = 0 THEN
     RAISE EXCEPTION 'The final score RPC is not using the server-side scoring implementation';
   END IF;

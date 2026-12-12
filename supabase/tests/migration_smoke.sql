@@ -91,6 +91,24 @@ BEGIN
     END IF;
   END LOOP;
 
+  IF position(
+    'quiz-answer' in coalesce((
+      SELECT qual FROM pg_policies
+      WHERE schemaname='public'
+        AND tablename='game_entries'
+        AND policyname='players read own or revealed game entries'
+    ),'')
+  ) = 0 THEN
+    RAISE EXCEPTION 'Quiz answer entries must stay hidden until reveal';
+  END IF;
+
+  IF position(
+    'case when p_entry_key = ''guess'' then v_correct else null end',
+    pg_get_functiondef('public.submit_game_entry(uuid,integer,text,jsonb)'::regprocedure)
+  ) = 0 THEN
+    RAISE EXCEPTION 'Player submit RPC leaks quiz correctness before reveal';
+  END IF;
+
   SELECT count(*) INTO v_policy_count
   FROM pg_policies
   WHERE schemaname='public'

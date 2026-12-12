@@ -1985,12 +1985,8 @@ declare
   v_artist uuid;
   v_word_id text;
   v_word jsonb;
-  v_phase_started_at timestamptz;
-  v_phase_duration integer;
-  v_phase_paused_at timestamptz;
 begin
   select m.room_id,(mg.public_state ->> 'artist_player_id')::uuid,
-         mg.phase_started_at,mg.phase_duration_seconds,mg.phase_paused_at,
          case
            when jsonb_typeof(mg.public_state -> 'word_option_ids')='array'
              and jsonb_array_length(mg.public_state -> 'word_option_ids') > 0
@@ -1998,7 +1994,7 @@ begin
              floor(random() * jsonb_array_length(mg.public_state -> 'word_option_ids'))::integer
            else null
          end
-  into v_room,v_artist,v_phase_started_at,v_phase_duration,v_phase_paused_at,v_word_id
+  into v_room,v_artist,v_word_id
   from public.match_games mg join public.matches m on m.id=mg.match_id
   where mg.id=p_match_game_id
     and mg.game_key='draw-guess'
@@ -2007,13 +2003,6 @@ begin
   for update of mg;
   if not found or not public.is_room_host(v_room) then
     raise exception 'Only HOST can auto-select the drawing prompt';
-  end if;
-
-  if v_phase_paused_at is not null
-     or v_phase_started_at is null
-     or v_phase_duration is null
-     or clock_timestamp() < v_phase_started_at + make_interval(secs => v_phase_duration) then
-    raise exception 'Drawing word selection has not timed out';
   end if;
 
   if exists (
@@ -2058,17 +2047,11 @@ declare
   v_hero uuid;
   v_options jsonb;
   v_choice integer;
-  v_phase_started_at timestamptz;
-  v_phase_duration integer;
-  v_phase_paused_at timestamptz;
 begin
   select m.room_id,
          (mg.public_state ->> 'hero_player_id')::uuid,
-         mg.public_state -> 'options',
-         mg.phase_started_at,
-         mg.phase_duration_seconds,
-         mg.phase_paused_at
-  into v_room,v_hero,v_options,v_phase_started_at,v_phase_duration,v_phase_paused_at
+         mg.public_state -> 'options'
+  into v_room,v_hero,v_options
   from public.match_games mg
   join public.matches m on m.id=mg.match_id
   where mg.id=p_match_game_id
@@ -2079,13 +2062,6 @@ begin
 
   if not found or not public.is_room_host(v_room) then
     raise exception 'Only HOST can auto-select the hero answer';
-  end if;
-
-  if v_phase_paused_at is not null
-     or v_phase_started_at is null
-     or v_phase_duration is null
-     or clock_timestamp() < v_phase_started_at + make_interval(secs => v_phase_duration) then
-    raise exception 'Hero selection has not timed out';
   end if;
 
   if exists (

@@ -3,6 +3,12 @@
 -- All player writes go through SECURITY DEFINER RPCs. Private entries stay
 -- private until the HOST reveals the corresponding round.
 
+alter table public.rooms
+  add column if not exists host_age_confirmed boolean not null default false;
+
+alter table public.players
+  add column if not exists age_confirmed boolean not null default false;
+
 alter table public.match_games
   add column if not exists phase_paused_at timestamptz;
 
@@ -164,12 +170,80 @@ begin
   set settings = coalesce(settings, '{}'::jsonb) || jsonb_build_object(
     'content_mode', v_mode,
     'game_options', v_options
-  )
+  ),
+  host_age_confirmed = (v_mode = '18plus')
   where id = p_room_id;
 
   return jsonb_build_object('content_mode', v_mode, 'game_options', v_options);
 end;
 $$;
+
+-- Server-backed age confirmation for 18+ rooms.
+create or replace function public.confirm_room_age(p_room_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $age_gate$
+declare
+  v_player_id uuid;
+  v_mode text;
+begin
+  select settings ->> 'content_mode' into v_mode
+  from public.rooms
+  where id = p_room_id and status = 'lobby';
+  if not found or v_mode <> '18plus' then
+    raise exception 'This room is not accepting an 18+ age confirmation';
+  end if;
+
+  update public.players
+  set age_confirmed = true
+  where room_id = p_room_id
+    and user_id = auth.uid()
+    and is_connected
+  returning id into v_player_id;
+  if v_player_id is null then
+    raise exception 'Only a connected player can confirm their age';
+  end if;
+  return jsonb_build_object('confirmed', true, 'player_id', v_player_id);
+end;
+$age_gate$;
+
+create or replace function public.enforce_room_age_confirmations()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $age_gate$
+declare
+  v_settings jsonb;
+  v_host_confirmed boolean;
+begin
+  select settings, host_age_confirmed into v_settings, v_host_confirmed
+  from public.rooms where id = new.room_id;
+  if coalesce(v_settings ->> 'content_mode', 'all') = '18plus' then
+    if not coalesce(v_host_confirmed, false) then
+      raise exception 'HOST must confirm being 18 or older before starting this room';
+    end if;
+    if exists (
+      select 1 from public.players
+      where room_id = new.room_id and is_connected and not age_confirmed
+    ) then
+      raise exception 'Every connected player must confirm being 18 or older';
+    end if;
+  end if;
+  return new;
+end;
+$age_gate$;
+
+drop trigger if exists matches_require_age_confirmations on public.matches;
+create trigger matches_require_age_confirmations
+before insert on public.matches
+for each row execute function public.enforce_room_age_confirmations();
+
+revoke all on function public.confirm_room_age(uuid) from public, anon;
+grant execute on function public.confirm_room_age(uuid) to authenticated;
+revoke all on function public.enforce_room_age_confirmations() from public, anon;
 
 -- Start the currently selected match game. The HOST remains a non-player.
 create or replace function public.host_start_match_game(p_match_id uuid)

@@ -1433,6 +1433,59 @@ begin
 end;
 $$;
 
+create or replace function public.host_reveal_bluff_story(
+  p_match_game_id uuid,
+  p_round_no integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $
+declare
+  v_room_id uuid;
+  v_storyteller_id uuid;
+  v_story text;
+begin
+  select m.room_id,(mg.public_state ->> 'storyteller_player_id')::uuid
+  into v_room_id,v_storyteller_id
+  from public.match_games mg
+  join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id
+    and mg.game_key='bluff-master'
+    and mg.phase_key='story'
+    and mg.status='active';
+
+  if not found or not public.is_room_host(v_room_id) then
+    raise exception 'Only HOST can reveal the storyteller entry';
+  end if;
+
+  select payload ->> 'text' into v_story
+  from public.game_entries
+  where match_game_id=p_match_game_id
+    and round_no=p_round_no
+    and player_id=v_storyteller_id
+    and entry_key='story';
+
+  if v_story is null then
+    raise exception 'The storyteller has not submitted a story';
+  end if;
+
+  update public.game_entries
+  set is_revealed=true,updated_at=now()
+  where match_game_id=p_match_game_id
+    and round_no=p_round_no
+    and player_id=v_storyteller_id
+    and entry_key='story';
+
+  update public.match_games
+  set public_state=public_state || jsonb_build_object('story_text',v_story)
+  where id=p_match_game_id;
+
+  return jsonb_build_object('story_revealed',true);
+end;
+$;
+
 create or replace function public.host_prepare_quiz_secret(
   p_match_game_id uuid,
   p_round_no integer,
@@ -1502,10 +1555,12 @@ $$;
 revoke all on function public.host_prepare_draw_word_options(uuid,integer,text) from public,anon;
 revoke all on function public.get_artist_draw_word_options(uuid) from public,anon;
 revoke all on function public.host_prepare_bluff_fact(uuid,integer,text) from public,anon;
+revoke all on function public.host_reveal_bluff_story(uuid,integer) from public,anon;
 revoke all on function public.host_prepare_quiz_secret(uuid,integer,text) from public,anon;
 revoke all on function public.host_show_draw_hint(uuid,integer) from public,anon;
 grant execute on function public.host_prepare_draw_word_options(uuid,integer,text) to authenticated;
 grant execute on function public.get_artist_draw_word_options(uuid) to authenticated;
 grant execute on function public.host_prepare_bluff_fact(uuid,integer,text) to authenticated;
+grant execute on function public.host_reveal_bluff_story(uuid,integer) to authenticated;
 grant execute on function public.host_prepare_quiz_secret(uuid,integer,text) to authenticated;
 grant execute on function public.host_show_draw_hint(uuid,integer) to authenticated;

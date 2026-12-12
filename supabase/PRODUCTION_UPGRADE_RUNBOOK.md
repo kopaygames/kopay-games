@@ -20,6 +20,12 @@ The read-only production preflight reported:
 
 The expanded read-only inventory also captures indexes (including unique predicates), table/sequence grants, custom enum/domain types, views/materialized views, and installed extensions. Review the complete output before a production write. Do not infer missing columns, constraints, grants, or dependencies from this summary alone.
 
+## Production function audit required before any write
+
+The production database has a manually maintained schema and no detected `supabase_migrations.schema_migrations` table. Before preparing or applying a production-specific upgrade, run `supabase/production_function_audit_read_only.sql` and review the exact definitions and EXECUTE grants for overlapping RPCs, plus triggers and migration-history tables. In particular, do not overwrite production `heartbeat_room`, `close_room`, or settings/match RPCs until their current bodies and permissions have been compared with the migration chain.
+
+The query is read-only. Its output may contain long function definitions; copy all result sets. Never share service-role keys, database passwords, or other credentials.
+
 ## Player presence recovery added in migration 006
 
 Migration `202612120006_reliable_player_presence.sql` updates `heartbeat_room(uuid)` so that an authorized HOST or player heartbeat also marks other players in that room disconnected when their last heartbeat is older than 90 seconds. It clears their ready flag but preserves their player rows and all match/vote data. The caller is authorized before any other participant's presence is changed.

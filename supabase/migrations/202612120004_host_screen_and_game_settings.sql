@@ -68,6 +68,7 @@ using (
 );
 
 drop policy if exists "players can read revealed or own submissions" on public.game_submissions;
+drop policy if exists "players and host can read submissions" on public.game_submissions;
 create policy "players and host can read submissions"
 on public.game_submissions for select to authenticated
 using (

@@ -709,19 +709,15 @@ function startRoundData(snapshot) {
   }
   if (game.game_key === 'reaction-battle') {
     const rounds = Number(game.settings && game.settings.rounds || 5)
-    const signalDelay = 1600 + Math.floor(Math.random() * 2400)
-    const falseCueDelay = Math.random() < 0.28
-      ? 400 + Math.floor(Math.random() * Math.max(1, signalDelay - 900))
-      : null
+    // The signal schedule is generated privately on each player's device.
+    // Never place it in public_state: every participant can read that row.
     return {
       phase: 'signal',
-      duration: Math.max(6, Math.ceil(signalDelay / 1000) + 4),
+      duration: 9,
       state: {
         stage: 'signal',
         round_no: roundNo,
         round_total: rounds,
-        signal_delay_ms: signalDelay,
-        false_cue_delay_ms: falseCueDelay,
         scores,
         used_content_ids: used
       }
@@ -1246,14 +1242,35 @@ function restoreDrafts(root) {
 function bindReaction(root, context) {
   const button = root.querySelector('[data-reaction-press]')
   if (!button) return
-  const state = currentState(context.snapshot)
   const phaseStart = context.snapshot.currentGame.phase_started_at
     ? new Date(context.snapshot.currentGame.phase_started_at).getTime()
     : Date.now()
-  const signalAt = phaseStart + Number(state.signal_delay_ms || 1800)
-  const falseCueAt = state.false_cue_delay_ms == null
-    ? null
-    : phaseStart + Number(state.false_cue_delay_ms)
+  const round = currentRound(context.snapshot)
+  const scheduleKey = 'kg-reaction-schedule:' + context.snapshot.currentGame.id + ':' + round + ':' + context.session.playerId
+  let schedule = null
+  try {
+    schedule = JSON.parse(sessionStorage.getItem(scheduleKey) || 'null')
+  } catch (error) {
+    schedule = null
+  }
+  if (!schedule || schedule.phaseStart !== phaseStart) {
+    const delay = 1600 + Math.floor(Math.random() * 2400)
+    const falseDelay = Math.random() < 0.28
+      ? 400 + Math.floor(Math.random() * Math.max(1, delay - 900))
+      : null
+    schedule = {
+      phaseStart,
+      signalAt: phaseStart + delay,
+      falseCueAt: falseDelay === null ? null : phaseStart + falseDelay
+    }
+    try {
+      sessionStorage.setItem(scheduleKey, JSON.stringify(schedule))
+    } catch (error) {
+      // The schedule remains stable for the lifetime of this rendered controller.
+    }
+  }
+  const signalAt = Number(schedule.signalAt)
+  const falseCueAt = schedule.falseCueAt == null ? null : Number(schedule.falseCueAt)
   let signalPerformanceAt = null
   const showFalseCue = () => {
     if (signalPerformanceAt !== null || button.disabled) return

@@ -778,7 +778,7 @@ $$;
 
 -- Prepare anonymous funny-answer cards. Card tokens are public; ownership stays
 -- in game_entries until the HOST reveals the round.
-create or replace function public.host_prepare_funny_cards(
+create or replace function public.host_prepare_funny_cards(create or replace function public.host_prepare_funny_cards(
   p_match_game_id uuid,
   p_round_no integer,
   p_decoys text[]
@@ -791,6 +791,7 @@ as $$
 declare
   v_room_id uuid;
   v_player_count integer;
+  v_real_count integer;
   v_cards jsonb := '[]'::jsonb;
   v_entry record;
   v_token uuid;
@@ -814,6 +815,24 @@ begin
 
   select count(*) into v_player_count
   from public.players where room_id = v_room_id;
+
+  select count(*) into v_real_count
+  from public.game_entries
+  where match_game_id = p_match_game_id
+    and round_no = p_round_no
+    and entry_key = 'answer'
+    and char_length(btrim(coalesce(payload ->> 'text',''))) > 0;
+
+  if v_real_count = 0 then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object(
+      'no_answers', true,
+      'vote_cards_ready', false,
+      'vote_card_count', 0
+    )
+    where id = p_match_game_id;
+    return jsonb_build_object('no_answers', true, 'card_count', 0);
+  end if;
 
   for v_entry in
     select id, payload ->> 'text' as answer_text
@@ -1798,7 +1817,7 @@ $$;
 
 -- Prepare anonymous funny-answer cards. Card tokens are public; ownership stays
 -- in game_entries until the HOST reveals the round.
-create or replace function public.host_prepare_funny_cards(
+create or replace function public.host_prepare_funny_cards(create or replace function public.host_prepare_funny_cards(
   p_match_game_id uuid,
   p_round_no integer,
   p_decoys text[]
@@ -1811,6 +1830,7 @@ as $$
 declare
   v_room_id uuid;
   v_player_count integer;
+  v_real_count integer;
   v_cards jsonb := '[]'::jsonb;
   v_entry record;
   v_token uuid;
@@ -1834,6 +1854,24 @@ begin
 
   select count(*) into v_player_count
   from public.players where room_id = v_room_id;
+
+  select count(*) into v_real_count
+  from public.game_entries
+  where match_game_id = p_match_game_id
+    and round_no = p_round_no
+    and entry_key = 'answer'
+    and char_length(btrim(coalesce(payload ->> 'text',''))) > 0;
+
+  if v_real_count = 0 then
+    update public.match_games
+    set public_state = public_state || jsonb_build_object(
+      'no_answers', true,
+      'vote_cards_ready', false,
+      'vote_card_count', 0
+    )
+    where id = p_match_game_id;
+    return jsonb_build_object('no_answers', true, 'card_count', 0);
+  end if;
 
   for v_entry in
     select id, payload ->> 'text' as answer_text

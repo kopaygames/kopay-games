@@ -479,7 +479,7 @@ function renderPlayerQuiz(snapshot, session, me) {
       renderChoiceButtons(state.options || [], 'quiz-answer', 'choice') + '<p>Ответ можно изменить до окончания времени.</p></div>'
   }
   if (snapshot.currentGame.phase_key === 'question-reveal') {
-    return '<div class="game-player-wait"><h2>' + (answer && answer.payload.is_correct ? 'Верно! +' + (state.is_bonus ? 200 : 100) : 'Ответ раскрыт') + '</h2><p>' + h(state.explanation || '') + '</p></div>'
+    return '<div class="game-player-wait"><h2>' + (answer && answer.payload.is_correct ? 'Верно! +' + (state.is_bonus ? 200 : 100) : 'Ответ раскрыт') + '</h2><p>' + h(state.revealed_explanation || '') + '</p></div>'
   }
   return '<div class="game-player-wait"><h2>Бип готовит вопрос</h2></div>'
 }

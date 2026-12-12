@@ -118,23 +118,25 @@ immutable
 set search_path = public, pg_temp
 as $$
   select jsonb_build_object(
-    'funny_answers', jsonb_build_object(
-      'answer_seconds', 60, 'vote_seconds', 20
-    ),
-    'draw_guess', jsonb_build_object(
-      'draw_seconds', 60, 'guess_seconds', 45
-    ),
-    'bluff_master', jsonb_build_object(
-      'answer_seconds', 60, 'vote_seconds', 20
-    ),
-    'quiz_chaos', jsonb_build_object(
-      'question_seconds', 15, 'question_count', 10
-    ),
-    'what_would_you_do', jsonb_build_object(
-      'choice_seconds', 20, 'prediction_seconds', 20
-    ),
-    'reaction_battle', jsonb_build_object(
-      'attempts', 5, 'rounds', 5
+    'game_durations', jsonb_build_object(
+      'funny-answers', jsonb_build_object(
+        'answer_seconds', 60, 'vote_seconds', 20
+      ),
+      'draw-guess', jsonb_build_object(
+        'draw_seconds', 60, 'guess_seconds', 45
+      ),
+      'bluff-master', jsonb_build_object(
+        'answer_seconds', 45, 'vote_seconds', 20
+      ),
+      'quiz-chaos', jsonb_build_object(
+        'question_seconds', 15, 'question_count', 10
+      ),
+      'what-would-you-do', jsonb_build_object(
+        'choice_seconds', 20, 'prediction_seconds', 20
+      ),
+      'reaction-battle', jsonb_build_object(
+        'rounds', 5
+      )
     )
   );
 $$;
@@ -286,6 +288,8 @@ begin
         v_allowed := array[15,20,30];
       elsif v_key='draw-guess' and v_field='draw_seconds' then
         v_allowed := array[30,45,60,90];
+      elsif v_key='draw-guess' and v_field='guess_seconds' then
+        v_allowed := array[15,30,45,60];
       elsif v_key='bluff-master' and v_field='answer_seconds' then
         v_allowed := array[30,45,60,90];
       elsif v_key='bluff-master' and v_field='vote_seconds' then

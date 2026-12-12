@@ -1682,7 +1682,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
 
   INSERT INTO public.rooms(code,host_user_id,status,max_players,settings)
-  VALUES('940001',v_host,'lobby',2,public.default_game_settings())
+  VALUES('990001',v_host,'lobby',2,public.default_game_settings())
   RETURNING id INTO v_room;
 
   PERFORM public.update_room_settings(

@@ -237,6 +237,16 @@ export async function hostAutoSelectArtistWord(matchGameId, roundNo) {
   return data
 }
 
+export async function hostAutoSelectHeroChoice(matchGameId, roundNo) {
+  ensureSupabase()
+  const { data, error } = await supabase.rpc('host_auto_select_hero_choice', {
+    p_match_game_id: matchGameId,
+    p_round_no: roundNo
+  })
+  if (error) throw error
+  return data
+}
+
 export async function hostPickAdultFunnyPrompt(matchGameId, roundNo, category, usedIds = []) {
   ensureSupabase()
   const { data, error } = await supabase.rpc('host_pick_adult_funny_prompt', {

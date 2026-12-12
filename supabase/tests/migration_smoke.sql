@@ -574,3 +574,148 @@ BEGIN
   END IF;
 END;
 $quiz_privacy$;
+
+
+-- Full Funny Answers round: anonymous cards, judge-only voting, reveal and score.
+DO $funny_flow$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_judge_user uuid := gen_random_uuid();
+  v_p1_user uuid := gen_random_uuid();
+  v_p2_user uuid := gen_random_uuid();
+  v_judge uuid;
+  v_p1 uuid;
+  v_p2 uuid;
+  v_room uuid;
+  v_match uuid;
+  v_game uuid;
+  v_cards jsonb;
+  v_player_cards integer;
+  v_card_token uuid;
+  v_denied boolean := false;
+  v_revealed integer;
+  v_points integer;
+  v_match_points numeric;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_judge_user),(v_p1_user),(v_p2_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('960001',v_host,'in_match',3)
+  RETURNING id INTO v_room;
+
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_judge_user,'Judge') RETURNING id INTO v_judge;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p1_user,'Player One') RETURNING id INTO v_p1;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p2_user,'Player Two') RETURNING id INTO v_p2;
+
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['funny-answers'],1)
+  RETURNING id INTO v_match;
+
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(
+    v_match,'funny-answers',1,'active','answer-writing',
+    jsonb_build_object('round_no',1,'judge_player_id',v_judge,'stage','answer-writing')
+  )
+  RETURNING id INTO v_game;
+
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  PERFORM public.submit_game_entry(v_game,1,'answer',jsonb_build_object('text','Ответ первого игрока'));
+
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  PERFORM public.submit_game_entry(v_game,1,'answer',jsonb_build_object('text','Ответ второго игрока'));
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  v_cards := public.host_prepare_funny_cards(v_game,1,ARRAY['Тестовая карточка-обманка']);
+  IF (v_cards ->> 'card_count')::integer <> 3 THEN
+    RAISE EXCEPTION 'Funny Answers should create one card per participant';
+  END IF;
+
+  PERFORM public.host_set_game_phase(
+    v_game,'vote',20,
+    jsonb_build_object('round_no',1,'judge_player_id',v_judge,'stage','vote')
+  );
+
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  BEGIN
+    PERFORM public.get_funny_vote_cards(v_game);
+  EXCEPTION WHEN raise_exception THEN
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'A non-judge player was allowed to read anonymous vote cards';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_judge_user::text,false);
+  v_cards := public.get_funny_vote_cards(v_game);
+  IF jsonb_array_length(v_cards) <> 3 THEN
+    RAISE EXCEPTION 'The judge did not receive all anonymous cards';
+  END IF;
+
+  SELECT count(*)::integer INTO v_player_cards
+  FROM jsonb_array_elements(v_cards) AS card
+  WHERE card ->> 'kind'='player';
+  IF v_player_cards <> 2 THEN
+    RAISE EXCEPTION 'Anonymous card deck does not contain both player answers';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(v_cards) AS card
+    WHERE card ? 'player_id' OR card ? 'author_id'
+  ) THEN
+    RAISE EXCEPTION 'Anonymous vote cards expose player identity';
+  END IF;
+
+  SELECT card_token INTO v_card_token
+  FROM public.game_entries
+  WHERE match_game_id=v_game AND round_no=1
+    AND player_id=v_p1 AND entry_key='answer';
+
+  IF v_card_token IS NULL THEN
+    RAISE EXCEPTION 'Player answer did not receive a voting card token';
+  END IF;
+
+  PERFORM public.submit_game_entry(
+    v_game,1,'judge-vote',jsonb_build_object('card_token',v_card_token)
+  );
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  v_revealed := public.host_reveal_game_round(v_game,1);
+  IF v_revealed <> 3 THEN
+    RAISE EXCEPTION 'Round reveal should publish both answers and the judge vote';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.game_entries
+    WHERE match_game_id=v_game AND round_no=1 AND NOT is_revealed
+  ) THEN
+    RAISE EXCEPTION 'Round entries were not all revealed';
+  END IF;
+
+  PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
+
+  SELECT points,match_points INTO v_points,v_match_points
+  FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p1;
+  IF v_points <> 2 OR v_match_points <> 10 THEN
+    RAISE EXCEPTION 'The chosen answer did not receive the expected score';
+  END IF;
+
+  SELECT points,match_points INTO v_points,v_match_points
+  FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_judge;
+  IF v_points <> 0 OR v_match_points <> 6 THEN
+    RAISE EXCEPTION 'The judge should receive no game points and a tied lower placement';
+  END IF;
+
+  SELECT points INTO v_points
+  FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p2;
+  IF v_points <> 0 THEN
+    RAISE EXCEPTION 'The unselected answer received points';
+  END IF;
+END;
+$funny_flow$;

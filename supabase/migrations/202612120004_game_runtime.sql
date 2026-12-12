@@ -491,6 +491,16 @@ declare
   v_correct_count integer;
   v_now timestamptz := clock_timestamp();
   v_entry_id uuid;
+  v_strokes jsonb;
+  v_stroke jsonb;
+  v_points jsonb;
+  v_point jsonb;
+  v_stroke_index integer;
+  v_point_index integer;
+  v_total_points integer := 0;
+  v_x numeric;
+  v_y numeric;
+  v_width numeric;
 begin
   if p_round_no is null or p_round_no not between 1 and 100 then
     raise exception 'Invalid round number';
@@ -598,6 +608,69 @@ begin
       raise exception 'Ответ должен содержать от 1 до 160 символов';
     end if;
     p_payload := jsonb_build_object('text', v_text);
+  end if;
+
+  -- Validate and bound drawing data on the server. A client cannot bypass
+  -- the canvas limits by sending a hand-crafted oversized payload.
+  if p_entry_key = 'drawing' then
+    v_strokes := p_payload -> 'strokes';
+    if jsonb_typeof(v_strokes) <> 'array' then
+      raise exception 'Drawing strokes must be an array';
+    end if;
+    if jsonb_array_length(v_strokes) > 60 then
+      raise exception 'A drawing can contain no more than 60 strokes';
+    end if;
+
+    if jsonb_array_length(v_strokes) > 0 then
+      for v_stroke_index in 0..jsonb_array_length(v_strokes)-1 loop
+        v_stroke := v_strokes -> v_stroke_index;
+        if jsonb_typeof(v_stroke) <> 'object'
+           or jsonb_typeof(v_stroke -> 'color') <> 'string'
+           or jsonb_typeof(v_stroke -> 'width') <> 'number' then
+          raise exception 'Invalid drawing stroke';
+        end if;
+
+        if v_stroke ->> 'color' not in (
+          '#292B2A','#D95732','#E5AB28','#3159C9',
+          '#71A77D','#8B5C9E','#E99B57','#8B6548','#fffdf5'
+        ) then
+          raise exception 'Unsupported drawing color';
+        end if;
+
+        v_width := (v_stroke ->> 'width')::numeric;
+        if v_width not in (3,7,13,24) then
+          raise exception 'Unsupported drawing brush size';
+        end if;
+
+        v_points := v_stroke -> 'points';
+        if jsonb_typeof(v_points) <> 'array'
+           or jsonb_array_length(v_points) not between 1 and 64 then
+          raise exception 'A drawing stroke must contain between 1 and 64 points';
+        end if;
+
+        v_total_points := v_total_points + jsonb_array_length(v_points);
+        if v_total_points > 3840 then
+          raise exception 'Drawing contains too many points';
+        end if;
+
+        for v_point_index in 0..jsonb_array_length(v_points)-1 loop
+          v_point := v_points -> v_point_index;
+          if jsonb_typeof(v_point) <> 'object'
+             or jsonb_typeof(v_point -> 'x') <> 'number'
+             or jsonb_typeof(v_point -> 'y') <> 'number' then
+            raise exception 'Drawing points must contain numeric coordinates';
+          end if;
+
+          v_x := (v_point ->> 'x')::numeric;
+          v_y := (v_point ->> 'y')::numeric;
+          if v_x < 0 or v_x > 1 or v_y < 0 or v_y > 1 then
+            raise exception 'Drawing coordinates must be between 0 and 1';
+          end if;
+        end loop;
+      end loop;
+    end if;
+
+    p_payload := jsonb_build_object('strokes',v_strokes);
   end if;
 
   if p_entry_key = 'guess' then

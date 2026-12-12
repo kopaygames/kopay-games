@@ -560,6 +560,15 @@ BEGIN
     RAISE EXCEPTION 'Funny Answers accepted prohibited language';
   END IF;
 
+  IF NOT public.game_text_is_clean('Находка оказалась рядом с домом.')
+     OR NOT public.game_text_is_clean('Нахожу выход из сложной ситуации.') THEN
+    RAISE EXCEPTION 'The profanity filter rejected ordinary Russian words';
+  END IF;
+  IF public.game_text_is_clean('Это просто FUCK!')
+     OR public.game_text_is_clean('Ну бля, опять опоздал.') THEN
+    RAISE EXCEPTION 'The profanity filter missed common prohibited language';
+  END IF;
+
   v_result := public.submit_game_entry(
     v_game,1,'answer',jsonb_build_object('text','  ' || repeat('x',160) || '  ')
   );

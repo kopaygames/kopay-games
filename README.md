@@ -22,29 +22,29 @@
 ## Настройка Supabase
 
 1. Убедись, что включён **Authentication → Sign In / Providers → Allow anonymous sign-ins**.
-2. Выполни миграцию \`supabase/migrations/202612120001_initial_schema.sql\` в Supabase SQL Editor.
-3. После неё выполни \`supabase/migrations/202612120002_room_lifecycle.sql\`.
+2. Выполни миграцию `supabase/migrations/202612120001_initial_schema.sql` в Supabase SQL Editor.
+3. После неё выполни `supabase/migrations/202612120002_room_lifecycle.sql`.
 
 ## Локальный запуск
 
 Требуется Node.js 20+.
 
-\`\`\`bash
+```bash
 npm install
 npm run dev
-\`\`\`
+```
 
-Project URL и publishable key уже подключены в \`src/lib/supabase.js\`. При необходимости их можно переопределить через \`.env.local\`:
+Project URL и publishable key уже подключены в `src/lib/supabase.js`. При необходимости их можно переопределить через `.env.local`:
 
-\`\`\`bash
+```bash
 cp .env.example .env.local
-\`\`\`
+```
 
-Publishable key предназначен для браузерного приложения. Защита данных обеспечивается RLS. Никогда не помещай в клиентский код \`sb_secret_...\` или пароль базы данных.
+Publishable key предназначен для браузерного приложения. Защита данных обеспечивается RLS. Никогда не помещай в клиентский код `sb_secret_...` или пароль базы данных.
 
 ## Структура базы
 
-Миграции находятся в \`supabase/migrations/\`. База содержит комнаты, игроков, матчи, выбор игр, отправки, голоса и результаты. Клиентские изменения выполняются через проверяемые RPC-функции.
+Миграции находятся в `supabase/migrations/`. База содержит комнаты, игроков, матчи, выбор игр, отправки, голоса и результаты. Клиентские изменения выполняются через проверяемые RPC-функции.
 
 ## Игры v0.1
 
@@ -57,11 +57,11 @@ Publishable key предназначен для браузерного прил�
 
 ## Бренд
 
-- Midnight: \`#090912\`
-- Deep Violet: \`#17152A\`
-- Electric Purple: \`#8B5CF6\`
-- Neon Cyan: \`#22D3EE\`
-- Cloud White: \`#F5F3FF\`
-- Victory Gold: \`#FBBF24\`
+- Midnight: `#090912`
+- Deep Violet: `#17152A`
+- Electric Purple: `#8B5CF6`
+- Neon Cyan: `#22D3EE`
+- Cloud White: `#F5F3FF`
+- Victory Gold: `#FBBF24`
 
 Шрифт: Manrope.

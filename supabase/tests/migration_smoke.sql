@@ -163,7 +163,7 @@ BEGIN
     FROM (VALUES
       ('funny-answers','920001',2,0,10.0,7.0),
       ('draw-guess','920002',1,3,7.0,10.0),
-      ('bluff-master','920003',1,2,7.0,10.0),
+      ('bluff-master','920003',0,2,7.0,10.0),
       ('quiz-chaos','920004',200,0,10.0,7.0),
       ('what-would-you-do','920005',1,2,7.0,10.0),
       ('reaction-battle','920006',3,2,10.0,7.0)
@@ -1168,7 +1168,7 @@ BEGIN
   PERFORM public.host_set_game_phase(v_game,'vote',20,
     v_state || jsonb_build_object('stage','vote'));
   PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
-  PERFORM public.submit_game_entry(v_game,1,'ballot',jsonb_build_object('choice',v_role));
+  PERFORM public.submit_game_entry(v_game,1,'ballot',jsonb_build_object('choice','truth'));
   SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
   IF (v_state ->> 'ballot_count')::integer <> 1
      OR v_state ? 'revealed_fact' THEN
@@ -1186,7 +1186,9 @@ BEGIN
   IF v_points <> 1 THEN RAISE EXCEPTION 'The storyteller did not receive one point for convincing one player'; END IF;
   SELECT points INTO v_points FROM public.player_game_results
   WHERE match_game_id=v_game AND player_id=v_p2;
-  IF v_points <> 2 THEN RAISE EXCEPTION 'The correct detective did not receive two points'; END IF;
+  IF v_points <> CASE WHEN v_role='truth' THEN 2 ELSE 0 END THEN
+    RAISE EXCEPTION 'Detective score did not reflect the private storyteller role';
+  END IF;
 
   -- QUIZ CHAOS: answer correctness stays out of the RPC response and public
   -- state until HOST reveals the answer and explanation.

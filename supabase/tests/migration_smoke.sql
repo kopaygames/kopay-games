@@ -145,7 +145,7 @@ BEGIN
     FROM (VALUES
       ('funny-answers','920001',2,0,10.0,7.0),
       ('draw-guess','920002',1,3,7.0,10.0),
-      ('bluff-master','920003',1,0,10.0,7.0),
+      ('bluff-master','920003',1,2,7.0,10.0),
       ('quiz-chaos','920004',200,0,10.0,7.0),
       ('what-would-you-do','920005',1,2,7.0,10.0),
       ('reaction-battle','920006',3,2,10.0,7.0)
@@ -189,7 +189,7 @@ BEGIN
       INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
       VALUES(v_match_game,1,v_p1,'private-role','{"role":"bluff"}'::jsonb);
       INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
-      VALUES(v_match_game,1,v_p2,'ballot','{"choice":"truth"}'::jsonb);
+      VALUES(v_match_game,1,v_p2,'ballot','{"choice":"bluff"}'::jsonb);
 
     ELSIF v_game.game_key='quiz-chaos' THEN
       INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)

@@ -1909,3 +1909,43 @@ BEGIN
   END IF;
 END;
 $settings_flow$;
+
+-- Presence recovery: browser exits are best-effort; the next authorized
+-- heartbeat must mark players stale for more than 90 seconds as disconnected.
+DO $presence_recovery$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_player_user uuid := gen_random_uuid();
+  v_room uuid;
+  v_player uuid;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_player_user);
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('990002',v_host,'lobby',2)
+  RETURNING id INTO v_room;
+
+  INSERT INTO public.players(room_id,user_id,nickname,is_ready,is_connected,last_seen_at)
+  VALUES(v_room,v_player_user,'Stale Player',true,true,now()-interval '2 minutes')
+  RETURNING id INTO v_player;
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.heartbeat_room(v_room);
+
+  IF EXISTS (
+    SELECT 1 FROM public.players
+    WHERE id=v_player AND (is_connected OR is_ready)
+  ) THEN
+    RAISE EXCEPTION 'Stale player was not marked disconnected by HOST heartbeat';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_player_user::text,false);
+  PERFORM public.heartbeat_room(v_room);
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.players
+    WHERE id=v_player AND is_connected AND last_seen_at > now()-interval '5 seconds'
+  ) THEN
+    RAISE EXCEPTION 'Player heartbeat did not restore connected presence';
+  END IF;
+END;
+$presence_recovery$;

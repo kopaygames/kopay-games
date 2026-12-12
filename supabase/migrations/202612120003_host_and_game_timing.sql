@@ -205,8 +205,16 @@ begin
     raise exception 'Only the host can edit settings before the match';
   end if;
 
-  if jsonb_typeof(v_games) <> 'object' then
+  if v_games is null or jsonb_typeof(v_games) <> 'object' then
     raise exception 'Invalid game timing settings';
+  end if;
+
+  if jsonb_object_length(v_games) <> 6
+     or not (v_games ?& array[
+       'funny-answers', 'draw-guess', 'bluff-master',
+       'quiz-chaos', 'what-would-you-do', 'reaction-battle'
+     ]) then
+    raise exception 'Timing settings must include all six games';
   end if;
 
   -- Each game has a fixed set of phase settings and safe duration choices.

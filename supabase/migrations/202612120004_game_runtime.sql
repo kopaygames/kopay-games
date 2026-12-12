@@ -62,7 +62,7 @@ alter table public.game_secrets
   drop constraint if exists game_secrets_secret_key_check;
 alter table public.game_secrets
   add constraint game_secrets_secret_key_check
-  check (secret_key in ('quiz-answer','bluff-fact','funny-cards'));
+  check (secret_key in ('quiz-answer','bluff-fact','funny-cards','funny-prompt'));
 
 alter table public.game_entries enable row level security;
 alter table public.game_secrets enable row level security;
@@ -1568,6 +1568,85 @@ insert into public.quiz_answer_bank(question_id,correct_option,explanation) valu
 on conflict (question_id) do update set
  correct_option=excluded.correct_option, explanation=excluded.explanation;
 
+
+
+-- ---------------------------------------------------------------------------
+-- Adult-only prompt banks. These records are never shipped in the browser bundle.
+-- HOST-only RPCs can select from them only for rooms configured as 18+.
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.adult_funny_prompts (
+  id text primary key,
+  category text not null,
+  difficulty text not null check (difficulty in ('easy','medium','hard')),
+  question text not null,
+  decoys text[] not null check (cardinality(decoys) between 4 and 5)
+);
+
+create table if not exists public.adult_what_scenarios (
+  id text primary key,
+  category text not null,
+  situation text not null,
+  options text[] not null check (cardinality(options) = 4)
+);
+
+alter table public.adult_funny_prompts enable row level security;
+alter table public.adult_what_scenarios enable row level security;
+revoke all on public.adult_funny_prompts, public.adult_what_scenarios from anon, authenticated;
+
+insert into public.adult_funny_prompts(id,category,difficulty,question,decoys) values
+('FA-009','relationships','hard',
+ 'Что самое неловкое можно услышать после романтического вечера?',
+ array[
+  'Ты хорошо целуешься, как для человека с таким плейлистом.',
+  'Кажется, мы забыли выключить режим демонстрации экрана.',
+  'Моя мама уже выбрала нам шторы.',
+  'Давай обсудим это на семейном собрании.'
+ ]),
+('FA-011','friends-party','medium',
+ 'Самая подозрительная фраза в групповом чате в три часа ночи?',
+ array[
+  'Я всё объясню, но сначала удалите переписку.',
+  'Кто-нибудь знает, где теперь живёт наш знакомый?',
+  'Это была не моя идея, но я поддержал.',
+  'У меня есть план, и он почти законный.'
+ ]),
+('FA-017','adult-life','medium',
+ 'Какой самый честный статус можно поставить в приложении для знакомств?',
+ array[
+  'Ищу человека, который тоже не знает, что делает.',
+  'Могу приготовить ужин, но не обещаю, что он съедобный.',
+  'Внешне взрослый, внутри обновление не установилось.',
+  'Сначала кофе, потом совместная ипотека. Шучу. Почти.'
+ ]),
+('FA-023','embarrassing','medium',
+ 'Что хуже всего услышать от соседа за тонкой стеной?',
+ array[
+  'Мы тоже слышали, как ты репетировал разговор с курьером.',
+  'У вас там всё хорошо? Стены слегка волнуются.',
+  'Передайте, пожалуйста, соль. И чуть-чуть тишины.',
+  'Ваш будильник теперь и наш будильник.'
+ ])
+on conflict (id) do update set
+ category=excluded.category,
+ difficulty=excluded.difficulty,
+ question=excluded.question,
+ decoys=excluded.decoys;
+
+insert into public.adult_what_scenarios(id,category,situation,options) values
+('WW-006','friends',
+ 'Компания предлагает спонтанно отправиться в поездку ночью. Твой выбор?',
+ array[
+  'Собираю вещи за пять минут',
+  'Сначала проверю маршрут и бюджет',
+  'Соглашусь, но буду жаловаться всю дорогу',
+  'Предложу ехать утром, но всё равно поеду'
+ ])
+on conflict (id) do update set
+ category=excluded.category,
+ situation=excluded.situation,
+ options=excluded.options;
+
 create or replace function public.game_text_is_clean(p_text text)
 returns boolean
 language sql
@@ -1846,6 +1925,119 @@ begin
 end;
 $$;
 
+
+create or replace function public.host_pick_adult_funny_prompt(
+  p_match_game_id uuid,
+  p_round_no integer,
+  p_category text,
+  p_used_ids text[] default '{}'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $
+declare
+  v_room uuid;
+  v_prompt public.adult_funny_prompts%rowtype;
+  v_payload jsonb;
+begin
+  select m.room_id into v_room
+  from public.match_games mg
+  join public.matches m on m.id=mg.match_id
+  join public.rooms r on r.id=m.room_id
+  where mg.id=p_match_game_id
+    and mg.game_key='funny-answers'
+    and mg.phase_key='answer-writing'
+    and mg.status='active'
+    and r.settings ->> 'content_mode'='18plus';
+
+  if not found or not public.is_room_host(v_room) then
+    raise exception 'Adult prompts are available only to HOST in an 18+ room';
+  end if;
+
+  select * into v_prompt
+  from public.adult_funny_prompts
+  where category=p_category
+    and not (id=any(coalesce(p_used_ids,'{}'::text[])))
+  order by random()
+  limit 1;
+
+  if not found then
+    select * into v_prompt
+    from public.adult_funny_prompts
+    where not (id=any(coalesce(p_used_ids,'{}'::text[])))
+    order by random()
+    limit 1;
+  end if;
+
+  if not found then
+    return jsonb_build_object('available',false);
+  end if;
+
+  v_payload := jsonb_build_object(
+    'id',v_prompt.id,
+    'category',v_prompt.category,
+    'difficulty',v_prompt.difficulty,
+    'question',v_prompt.question,
+    'decoys',to_jsonb(v_prompt.decoys)
+  );
+
+  insert into public.game_secrets(match_game_id,round_no,secret_key,payload)
+  values(p_match_game_id,p_round_no,'funny-prompt',v_payload)
+  on conflict(match_game_id,round_no,secret_key)
+  do update set payload=excluded.payload;
+
+  return v_payload;
+end;
+$;
+
+create or replace function public.host_pick_adult_what_scenario(
+  p_match_game_id uuid,
+  p_used_ids text[] default '{}'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $
+declare
+  v_room uuid;
+  v_scenario public.adult_what_scenarios%rowtype;
+begin
+  select m.room_id into v_room
+  from public.match_games mg
+  join public.matches m on m.id=mg.match_id
+  join public.rooms r on r.id=m.room_id
+  where mg.id=p_match_game_id
+    and mg.game_key='what-would-you-do'
+    and mg.phase_key='setup'
+    and mg.status='active'
+    and r.settings ->> 'content_mode'='18plus';
+
+  if not found or not public.is_room_host(v_room) then
+    raise exception 'Adult scenarios are available only to HOST in an 18+ room';
+  end if;
+
+  select * into v_scenario
+  from public.adult_what_scenarios
+  where not (id=any(coalesce(p_used_ids,'{}'::text[])))
+  order by random()
+  limit 1;
+
+  if not found then
+    return jsonb_build_object('available',false);
+  end if;
+
+  return jsonb_build_object(
+    'id',v_scenario.id,
+    'category',v_scenario.category,
+    'situation',v_scenario.situation,
+    'options',to_jsonb(v_scenario.options)
+  );
+end;
+$;
+
 revoke all on function public.host_prepare_draw_word_options(uuid,integer,text) from public,anon;
 revoke all on function public.host_auto_select_artist_word(uuid,integer) from public,anon;
 grant execute on function public.host_auto_select_artist_word(uuid,integer) to authenticated;
@@ -1860,6 +2052,10 @@ grant execute on function public.host_prepare_bluff_fact(uuid,integer,text) to a
 grant execute on function public.host_reveal_bluff_story(uuid,integer) to authenticated;
 grant execute on function public.host_prepare_quiz_secret(uuid,integer,text) to authenticated;
 grant execute on function public.host_show_draw_hint(uuid,integer) to authenticated;
+revoke all on function public.host_pick_adult_funny_prompt(uuid,integer,text,text[]) from public,anon;
+revoke all on function public.host_pick_adult_what_scenario(uuid,text[]) from public,anon;
+grant execute on function public.host_pick_adult_funny_prompt(uuid,integer,text,text[]) to authenticated;
+grant execute on function public.host_pick_adult_what_scenario(uuid,text[]) to authenticated;
 
        or (p_payload ->> 'choice')::integer >= jsonb_array_length(coalesce(v_public_state -> 'options','[]'::jsonb)) then
       raise exception 'Choose one of the available quiz answers';

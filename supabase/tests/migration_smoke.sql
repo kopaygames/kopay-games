@@ -1417,14 +1417,6 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
   v_schedule_one := public.get_reaction_schedule(v_game,1);
-  SELECT payload INTO v_secret
-  FROM public.game_secrets
-  WHERE match_game_id=v_game AND round_no=1 AND secret_key='reaction-schedule';
-  IF v_secret IS NULL
-     OR v_secret ->> 'signal_at' IS NULL
-     OR (SELECT public_state ? 'reaction_schedule' FROM public.match_games WHERE id=v_game) THEN
-    RAISE EXCEPTION 'Reaction schedule was not stored privately';
-  END IF;
 
   PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
   v_schedule_two := public.get_reaction_schedule(v_game,1);
@@ -1434,6 +1426,15 @@ BEGIN
   END IF;
 
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  SELECT payload INTO v_secret
+  FROM public.game_secrets
+  WHERE match_game_id=v_game AND round_no=1 AND secret_key='reaction-schedule';
+  IF v_secret IS NULL
+     OR v_secret ->> 'signal_at' IS NULL
+     OR (SELECT public_state ? 'reaction_schedule' FROM public.match_games WHERE id=v_game) THEN
+    RAISE EXCEPTION 'Reaction schedule was not stored privately';
+  END IF;
+
   BEGIN
     PERFORM public.get_reaction_schedule(v_game,1);
   EXCEPTION WHEN raise_exception THEN

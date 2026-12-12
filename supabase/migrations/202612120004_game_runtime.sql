@@ -953,6 +953,20 @@ begin
       true
     )
     where id = p_match_game_id;
+  elsif p_entry_key = 'ballot' then
+    update public.match_games
+    set public_state = jsonb_set(
+      public_state,
+      '{ballot_count}',
+      to_jsonb((
+        select count(*) from public.game_entries
+        where match_game_id = p_match_game_id
+          and round_no = p_round_no
+          and entry_key = 'ballot'
+      )),
+      true
+    )
+    where id = p_match_game_id;
   end if;
 
   return jsonb_build_object(

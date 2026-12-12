@@ -236,11 +236,12 @@ function renderBluffHost(snapshot) {
       '<p>Рассказчик: ' + h(storyteller ? storyteller.nickname : '') + '</p>' +
       '<div class="game-public-note">' + (snapshot.currentGame.phase_key === 'story' ? 'Готовит объяснение. Секретная роль ему известна.' : '«' + h(state.story_text || '') + '»') + '</div></div>'
   } else if (snapshot.currentGame.phase_key === 'round-results') {
-    content = '<div class="game-prompt-card"><span>РАЗОБЛАЧЕНИЕ</span><h2>' + h((state.round_result && state.round_result.role_label) || 'Роль раскрыта') + '</h2><p>' + h((state.round_result && state.round_result.description) || '') + '</p></div>'
+    content = '<div class="game-prompt-card"><span>РАЗОБЛАЧЕНИЕ</span><h2>' + h((state.round_result && state.round_result.title) || 'Роль раскрыта') + '</h2><p>' + h((state.round_result && state.round_result.description) || '') + '</p></div>'
   } else {
     content = '<div class="game-prompt-card"><span>ТАЙНЫЙ КЛУБ</span><h2>Сможете отличить правду от выдумки?</h2><p>Финт уже знает ответ. Но он вам не скажет.</p></div>'
   }
-  return content + (snapshot.currentGame.phase_key === 'vote' ? '<div class="game-public-note">Получено голосов: ' + ballots.length + ' / ' + Math.max(0, snapshot.players.length - 1) + '</div>' : '')
+  const ballotCount = Number(state.ballot_count ?? ballots.length);
+  return content + (snapshot.currentGame.phase_key === 'vote' ? '<div class="game-public-note">Получено голосов: ' + ballotCount + ' / ' + Math.max(0, snapshot.players.length - 1) + '</div>' : '')
 }
 
 function renderQuizHost(snapshot) {
@@ -464,11 +465,14 @@ function renderPlayerBluff(snapshot, session, me) {
     if (isStoryteller) return '<div class="game-player-wait"><h2>Теперь слово за остальными</h2><p>Смотри, удастся ли тебе их обмануть.</p></div>'
     const picked = ballotEntry && ballotEntry.payload.choice
     return '<div class="game-player-task"><span>ТВОЁ РЕШЕНИЕ</span><h2>Это правда или блеф?</h2><div class="game-fact-card">«' + h(state.story_text || '') + '»</div><div class="game-ballot-grid">' +
-      '<button class="game-ballot truth" data-entry-choice="ballot" data-choice-field="choice" data-choice-value="truth">ПРАВДА</button>' +
-      '<button class="game-ballot bluff" data-entry-choice="ballot" data-choice-field="choice" data-choice-value="bluff">БЛЕФ</button></div>' +
+      '<button class="game-ballot truth' + (picked === 'truth' ? ' is-selected' : '') + '" data-entry-choice="ballot" data-choice-field="choice" data-choice-value="truth" aria-pressed="' + (picked === 'truth') + '">ПРАВДА</button>' +
+      '<button class="game-ballot bluff' + (picked === 'bluff' ? ' is-selected' : '') + '" data-entry-choice="ballot" data-choice-field="choice" data-choice-value="bluff" aria-pressed="' + (picked === 'bluff') + '">БЛЕФ</button></div>' +
       (picked ? '<p>Голос сохранён. Можно изменить до окончания времени.</p>' : '') + '</div>'
   }
-  if (game.phase_key === 'round-results') return '<div class="game-player-wait"><h2>Блеф раскрыт!</h2><p>' + h((state.round_result && state.round_result.description) || '') + '</p></div>'
+  if (game.phase_key === 'round-results') {
+    const result = state.round_result || {}
+    return '<div class="game-player-wait"><h2>' + h(result.title || 'Дело раскрыто!') + '</h2><p>' + h(result.description || 'Результаты раунда готовы.') + '</p></div>'
+  }
   return '<div class="game-player-wait"><h2>Финт готовит досье</h2></div>'
 }
 

@@ -664,6 +664,16 @@ begin
     p_payload := jsonb_build_object('text', v_text);
   end if;
 
+  -- The storyteller form has a 280-character limit; enforce it in the
+  -- authoritative RPC as well so custom clients cannot submit oversized stories.
+  if p_entry_key = 'story' then
+    v_text := btrim(coalesce(p_payload ->> 'text',''));
+    if char_length(v_text) not between 1 and 280 then
+      raise exception 'История должна содержать от 1 до 280 символов';
+    end if;
+    p_payload := jsonb_build_object('text',v_text);
+  end if;
+
   -- Validate and bound drawing data on the server. A client cannot bypass
   -- the canvas limits by sending a hand-crafted oversized payload.
   if p_entry_key = 'drawing' then

@@ -1949,7 +1949,7 @@ returns boolean
 language sql
 immutable
 set search_path = public, pg_temp
-as $
+as $text_filter$
   select coalesce(p_text,'') !~* (
     '(^|[^а-яёa-z0-9])' ||
     '(бля(д[ьи]?|т[ьи]?)?|сука|сучк[аеиу]|хуй|хуя|хуе|хуи|хую|' ||
@@ -1959,7 +1959,7 @@ as $
     'bitch[а-яёa-z0-9]*|asshole[а-яёa-z0-9]*|motherfucker[а-яёa-z0-9]*)' ||
     '([^а-яёa-z0-9]|$)'
   )
-$;
+$text_filter$;
 
 revoke all on function public.game_text_is_clean(text) from public, anon;
 grant execute on function public.game_text_is_clean(text) to authenticated;

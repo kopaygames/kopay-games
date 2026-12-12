@@ -2,6 +2,8 @@ import {
   hostStartMatchGame,
   hostSetGamePhase,
   hostAutoSelectArtistWord,
+  hostPickAdultFunnyPrompt,
+  hostPickAdultWhatScenario,
   hostPauseMatchGame,
   submitGameEntry,
   hostSetGameSecret,
@@ -809,6 +811,26 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
   }
   if (action === 'start-round') {
     const data = startRoundData(snapshot)
+
+    if (
+      gameKey === 'what-would-you-do' &&
+      snapshot.room.settings?.content_mode === '18plus' &&
+      Math.random() < 0.2
+    ) {
+      const previousScenarioId = data.state.scenario_id
+      const adultScenario = await hostPickAdultWhatScenario(game.id, usedContent(data.state))
+      if (adultScenario && adultScenario.id) {
+        data.state = Object.assign({}, data.state, {
+          scenario_id: adultScenario.id,
+          situation: adultScenario.situation,
+          options: adultScenario.options,
+          used_content_ids: usedContent(data.state)
+            .filter((id) => id !== previousScenarioId)
+            .concat(adultScenario.id)
+        })
+      }
+    }
+
     await hostSetGamePhase(game.id, data.phase, data.duration, data.state)
     if (gameKey === 'draw-guess') await hostPrepareDrawWordOptions(game.id, data.state.round_no, data.state.difficulty)
     if (data.prepareBluffFactId) await hostPrepareBluffFact(game.id, data.state.round_no, data.prepareBluffFactId)
@@ -817,11 +839,32 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     return
   }
   if (action === 'start-funny-answers') {
-    const prompt = pickFunnyPrompt(state.category, state, snapshot)
+    let prompt = null
+    let adultPrompt = false
+
+    if (
+      snapshot.room.settings?.content_mode === '18plus' &&
+      Math.random() < 0.2
+    ) {
+      const adult = await hostPickAdultFunnyPrompt(
+        game.id,
+        Number(state.round_no || 1),
+        state.category,
+        usedContent(state)
+      )
+      if (adult && adult.id) {
+        prompt = adult
+        adultPrompt = true
+      }
+    }
+
+    if (!prompt) prompt = pickFunnyPrompt(state.category, state, snapshot)
+
     const nextState = Object.assign({}, state, {
       used_content_ids: [...usedContent(state), prompt.id],
       stage: 'answer-writing',
       prompt_id: prompt.id,
+      prompt_is_adult: adultPrompt,
       question: prompt.question,
       category_label: categoryLabel(state.category)
     })
@@ -830,8 +873,14 @@ async function runHostAction(action, snapshot, session, onRefresh, onToast) {
     return
   }
   if (action === 'prepare-funny-vote') {
-    const prompt = FUNNY_PROMPTS.find((item) => item.id === state.prompt_id) || FUNNY_PROMPTS[0]
-    const prepared = await hostPrepareFunnyCards(game.id, Number(state.round_no || 1), prompt.decoys)
+    const prompt = state.prompt_is_adult
+      ? null
+      : (FUNNY_PROMPTS.find((item) => item.id === state.prompt_id) || FUNNY_PROMPTS[0])
+    const prepared = await hostPrepareFunnyCards(
+      game.id,
+      Number(state.round_no || 1),
+      prompt ? prompt.decoys : []
+    )
     if (prepared.no_answers) {
       const noAnswer = Object.assign({}, state, {
         stage:'round-results',

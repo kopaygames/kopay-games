@@ -363,13 +363,14 @@ export function renderGameHost(snapshot) {
     '</section>'
 }
 
-function renderChoiceButtons(options, entryKey, fieldName, selectedValue) {
+function renderChoiceButtons(options, entryKey, fieldName, selectedValue, locked = false) {
   return '<div class="game-choice-list">' + options.map((option, index) => {
     const value = typeof option === 'string' ? String(index) : String(option.value)
     const label = typeof option === 'string' ? option : option.label
     const active = selectedValue != null && String(selectedValue) === value
     return '<button class="game-choice-button' + (active ? ' is-selected' : '') + '" data-entry-choice="' + h(entryKey) +
-      '" data-choice-value="' + h(value) + '" data-choice-field="' + h(fieldName || 'choice') + '">' +
+      '" data-choice-value="' + h(value) + '" data-choice-field="' + h(fieldName || 'choice') + '"' +
+      (locked ? ' disabled aria-disabled="true"' : '') + '>' +
       '<span>' + String.fromCharCode(65 + index) + '</span><strong>' + h(label) + '</strong></button>'
   }).join('') + '</div>'
 }
@@ -496,14 +497,14 @@ function renderPlayerQuiz(snapshot, session, me) {
   const round = Number(state.round_no || 0)
   const answer = entryFor(snapshot, round, session.playerId, 'quiz-answer')
   if (snapshot.currentGame.phase_key === 'question') {
-    if (answer) return '<div class="game-player-wait"><h2>Ответ принят!</h2><p>Бип записал твой вариант. Дождись раскрытия ответа.</p></div>'
     const kind = state.question_type === 'true-false' ? 'ПРАВДА / ЛОЖЬ'
       : state.question_type === 'visual' ? 'ВИЗУАЛЬНАЯ ЗАГАДКА' : 'ВОПРОС НА ЗНАНИЯ'
     const visual = state.visual_prompt
       ? '<div class="quiz-visual-prompt" aria-label="Визуальная подсказка">' + h(state.visual_prompt) + '</div>'
       : ''
     return '<div class="game-player-task quiz-player-task"><span>ВОПРОС ' + round + ' · ' + kind + (state.is_bonus ? ' · 2× ХАОС' : '') + '</span><h2>' + h(state.question || '') + '</h2>' +
-      visual + renderChoiceButtons(state.options || [], 'quiz-answer', 'choice') + '<p>Ответ можно изменить до окончания времени.</p></div>'
+      visual + renderChoiceButtons(state.options || [], 'quiz-answer', 'choice', answer && answer.payload.choice) +
+      '<p>' + (answer ? 'Твой текущий ответ сохранён. Можно изменить до окончания времени.' : 'Выбери один вариант. Ответ можно изменить до окончания времени.') + '</p></div>'
   }
   if (snapshot.currentGame.phase_key === 'question-reveal') {
     return '<div class="game-player-wait"><h2>' + (answer && answer.payload.is_correct ? 'Верно! +' + (state.is_bonus ? 200 : 100) : 'Ответ раскрыт') + '</h2><p>' + h(state.revealed_explanation || '') + '</p></div>'
@@ -520,8 +521,8 @@ function renderPlayerWhat(snapshot, session, me) {
   if (snapshot.currentGame.phase_key === 'hero-choice') {
     if (!isHero) return '<div class="game-player-wait"><h2>Главный герой выбирает</h2><p>Попробуй представить, что бы ты сделал на его месте.</p></div>'
     return '<div class="game-player-task"><span>ТВОЯ СИТУАЦИЯ</span><h2>' + h(state.situation || '') + '</h2>' +
-      renderChoiceButtons(state.options || [], 'hero-choice', 'choice') +
-      (heroEntry ? '<p>Выбор сохранён.</p>' : '<p>Выбери вариант, который действительно ближе тебе.</p>') + '</div>'
+      renderChoiceButtons(state.options || [], 'hero-choice', 'choice', heroEntry && heroEntry.payload.choice, Boolean(heroEntry)) +
+      (heroEntry ? '<p>Выбор сохранён и зафиксирован до раскрытия раунда.</p>' : '<p>Выбери вариант, который действительно ближе тебе. После отправки его нельзя будет изменить.</p>') + '</div>'
   }
   if (snapshot.currentGame.phase_key === 'predictions') {
     if (isHero) return '<div class="game-player-wait"><h2>Другие пытаются тебя предсказать</h2><p>Не раскрывай свой выбор!</p></div>'

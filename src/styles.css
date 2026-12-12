@@ -484,3 +484,16 @@ button:disabled{opacity:.35;cursor:not-allowed;transform:none!important;box-shad
   .reaction-press-button{min-height:165px;border-width:5px}
   .funny-answer-card,.funny-player-card{min-height:70px}
 }
+
+/* Finishing touches for game cards and the false cue in Reaction Battle. */
+.game-final-scores{display:grid;gap:2px;margin:17px 0}
+.quiz-player-task .game-choice-button{min-height:76px;background:#1a347d;color:#fff8df;border-color:#f2c94c55}
+.quiz-player-task .game-choice-button>span{background:#f2c94c;color:#2448a7}
+.quiz-player-task .game-choice-button.is-selected{background:#3159b8;border-color:#f2c94c}
+.drawing-actions .drawing-eraser.is-active{background:#3159c9;color:#fff;border-color:#3159c9}
+.reaction-press-button.is-false-cue{
+  background:#d94a37;color:#fff8e9;border-color:#f08d7e;
+  box-shadow:0 8px 0 #8e2c22,0 0 0 7px #d94a3722,0 16px 35px #0003;
+  animation:false-cue-shake .18s ease-in-out 2;
+}
+@keyframes false-cue-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}

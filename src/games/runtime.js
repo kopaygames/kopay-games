@@ -15,6 +15,7 @@ import {
   hostPrepareQuizSecret,
   hostShowDrawHint,
   hostRevealBluffStory,
+  getReactionSchedule,
   hostRevealGameRound,
   hostFinishMatchGame,
   hostAdvanceMatchGame
@@ -1241,14 +1242,12 @@ function restoreDrafts(root) {
   })
 }
 
-function bindReaction(root, context) {
+async function bindReaction(root, context) {
   const button = root.querySelector('[data-reaction-press]')
   if (!button) return
-  const phaseStart = context.snapshot.currentGame.phase_started_at
-    ? new Date(context.snapshot.currentGame.phase_started_at).getTime()
-    : Date.now()
+  const gameId = context.snapshot.currentGame.id
   const round = currentRound(context.snapshot)
-  const scheduleKey = 'kg-reaction-schedule:' + context.snapshot.currentGame.id + ':' + round + ':' + context.session.playerId
+  const scheduleKey = 'kg-reaction-schedule:' + gameId + ':' + round
   let schedule = reactionSchedules.get(scheduleKey) || null
   if (!schedule) {
     try {
@@ -1257,26 +1256,36 @@ function bindReaction(root, context) {
       schedule = null
     }
   }
-  if (!schedule || schedule.phaseStart !== phaseStart) {
-    const delay = 1600 + Math.floor(Math.random() * 2400)
-    const falseDelay = Math.random() < 0.28
-      ? 400 + Math.floor(Math.random() * Math.max(1, delay - 900))
-      : null
-    schedule = {
-      phaseStart,
-      signalAt: phaseStart + delay,
-      falseCueAt: falseDelay === null ? null : phaseStart + falseDelay
-    }
+
+  if (!schedule || !Number.isFinite(Number(schedule.signalAt))) {
+    button.disabled = true
+    button.textContent = 'СИГНАЛ СИНХРОНИЗИРУЕТСЯ'
     try {
-      sessionStorage.setItem(scheduleKey, JSON.stringify(schedule))
+      const shared = await getReactionSchedule(gameId,round)
+      schedule = {
+        signalAt: Date.parse(shared.signal_at),
+        falseCueAt: shared.false_cue_at == null ? null : Date.parse(shared.false_cue_at)
+      }
+      if (!Number.isFinite(schedule.signalAt)) throw new Error('Сервер не передал время сигнала.')
+      reactionSchedules.set(scheduleKey,schedule)
+      try {
+        sessionStorage.setItem(scheduleKey,JSON.stringify(schedule))
+      } catch (error) {
+        // The in-memory schedule remains stable until the round ends.
+      }
     } catch (error) {
-      // The in-memory map below still keeps the cue stable across re-renders.
+      if (context.onToast) context.onToast(error.message || 'Не удалось синхронизировать сигнал.','error')
+      return
     }
   }
-  reactionSchedules.set(scheduleKey, schedule)
+
+  reactionSchedules.set(scheduleKey,schedule)
   const signalAt = Number(schedule.signalAt)
   const falseCueAt = schedule.falseCueAt == null ? null : Number(schedule.falseCueAt)
   let signalPerformanceAt = null
+  button.disabled = false
+  button.textContent = 'НЕ НАЖИМАЙ РАНЬШЕ ВРЕМЕНИ'
+
   const showFalseCue = () => {
     if (signalPerformanceAt !== null || button.disabled) return
     button.classList.add('is-false-cue')
@@ -1284,32 +1293,32 @@ function bindReaction(root, context) {
   }
   const activate = () => {
     if (signalPerformanceAt !== null) return
-    // Anchor the local high-resolution clock to the planned local signal time.
-    // Realtime refreshes can re-render this controller; deriving from the
-    // shared phase timestamp prevents them from resetting a player's timer.
+    // A server-stored absolute timestamp is shared by every participant.
+    // performance.now() remains the local high-resolution measurement clock.
     signalPerformanceAt = signalAt - performance.timeOrigin
     button.classList.remove('is-false-cue')
     button.classList.add('is-armed')
     button.textContent = 'ЖМИ!'
   }
   if (falseCueAt !== null && falseCueAt < signalAt) {
-    const cueDelay = Math.max(0, falseCueAt - Date.now())
+    const cueDelay = Math.max(0,falseCueAt - Date.now())
     if (cueDelay === 0) showFalseCue()
-    else window.setTimeout(showFalseCue, cueDelay)
+    else window.setTimeout(showFalseCue,cueDelay)
   }
-  const delay = Math.max(0, signalAt - Date.now())
+  const delay = Math.max(0,signalAt - Date.now())
   if (delay === 0) activate()
-  else window.setTimeout(activate, delay)
+  else window.setTimeout(activate,delay)
+
   button.addEventListener('click',async () => {
     if (button.disabled) return
     button.disabled = true
     const falseStart = signalPerformanceAt === null
     const reaction = {
-      false_start: falseStart,
-      reaction_ms: falseStart ? null : Math.max(0, Math.round(performance.now() - signalPerformanceAt))
+      false_start:falseStart,
+      reaction_ms:falseStart ? null : Math.max(0,Math.round(performance.now()-signalPerformanceAt))
     }
     try {
-      await submitGameEntry(context.snapshot.currentGame.id,currentRound(context.snapshot),'reaction-result',reaction)
+      await submitGameEntry(gameId,round,'reaction-result',reaction)
       if (context.onToast) context.onToast(falseStart ? 'Фальстарт! Тик всё видел.' : 'Время реакции сохранено.','success')
       if (context.onRefresh) await context.onRefresh()
     } catch (error) {
@@ -1318,7 +1327,6 @@ function bindReaction(root, context) {
     }
   })
 }
-
 export function bindGameRuntime(root, context) {
   if (!root || !context.snapshot.currentGame) return
   restoreDrafts(root)

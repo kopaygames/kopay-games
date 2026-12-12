@@ -18,12 +18,14 @@ alter table public.match_games
   add column if not exists phase_duration_seconds integer
     check (phase_duration_seconds is null or phase_duration_seconds between 3 and 300);
 
--- Remove the old HOST-as-player row from rooms created by v0.1.
+-- Remove only explicitly marked legacy HOST player rows.
+-- Never delete a regular guest row merely because its user also owns the room.
 -- Existing guest players and the room code are preserved.
 delete from public.players p
 using public.rooms r
 where p.room_id = r.id
-  and p.user_id = r.host_user_id;
+  and p.user_id = r.host_user_id
+  and p.is_host = true;
 
 -- ---------------------------------------------------------------------------
 -- HOST is considered a room member for RLS reads, but never appears in players.

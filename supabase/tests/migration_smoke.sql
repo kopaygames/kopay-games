@@ -45,6 +45,20 @@ BEGIN
     RAISE EXCEPTION 'game_secrets table was not created';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid='public.game_secrets'::regclass
+      AND conname='game_secrets_secret_key_check'
+      AND pg_get_constraintdef(oid) LIKE '%funny-cards%'
+      AND pg_get_constraintdef(oid) LIKE '%funny-prompt%'
+      AND pg_get_constraintdef(oid) LIKE '%bluff-fact%'
+      AND pg_get_constraintdef(oid) LIKE '%quiz-answer%'
+      AND pg_get_constraintdef(oid) LIKE '%reaction-schedule%'
+  ) THEN
+    RAISE EXCEPTION 'game_secrets does not allow every runtime secret type';
+  END IF;
+
   IF to_regclass('public.funny_prompt_bank') IS NULL THEN
     RAISE EXCEPTION 'Funny Answers server prompt bank is missing';
   END IF;

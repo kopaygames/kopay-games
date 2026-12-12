@@ -102,9 +102,9 @@ BEGIN
     RAISE EXCEPTION 'Quiz answer entries must stay hidden until reveal';
   END IF;
 
-  IF position(
-    'case when p_entry_key = ''guess'' then v_correct else null end'
-    IN pg_get_functiondef('public.submit_game_entry(uuid,integer,text,jsonb)'::regprocedure)
+  IF strpos(
+    pg_get_functiondef('public.submit_game_entry(uuid,integer,text,jsonb)'::regprocedure),
+    $needle$case when p_entry_key = 'guess' then v_correct else null end$needle$
   ) = 0 THEN
     RAISE EXCEPTION 'Player submit RPC leaks quiz correctness before reveal';
   END IF;

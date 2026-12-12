@@ -15,7 +15,7 @@ import {
   hostSetRoomGameOptions
 } from './core/room-api.js'
 import { signInAsGuest } from './lib/supabase.js'
-import { renderGameHost, renderGamePlayer, bindGameRuntime } from './games/runtime.js'
+import { renderGameHost, renderGamePlayer, bindGameRuntime, runHostGameAction } from './games/runtime.js'
 
 const games = [
   { key: 'funny-answers', n: '01', title: 'Смешные ответы', type: 'КОМЕДИЯ', desc: 'Придумай самый неожиданный ответ.', color: 'violet', icon: '✳' },
@@ -61,6 +61,7 @@ let stopWatchingRoom = null
 let heartbeatTimer = null
 let clockTimer = null
 let isBusy = false
+let autoPhaseTransitionToken = null
 
 function escapeHtml(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, function (char) {
@@ -269,16 +270,44 @@ function stopRoomServices() {
 function updateVisibleClock() {
   if (!roomSnapshot) return
   const worldClock = document.querySelector('[data-game-clock]')
-  if (worldClock && roomSnapshot.currentGame) {
-    const activeGame = roomSnapshot.currentGame
-    if (activeGame.phase_paused_at) worldClock.textContent = 'ПАУЗА'
-    else if (activeGame.phase_started_at && activeGame.phase_duration_seconds) {
+  const currentGame = roomSnapshot.currentGame
+  if (worldClock && currentGame) {
+    if (currentGame.phase_paused_at) worldClock.textContent = 'ПАУЗА'
+    else if (currentGame.phase_started_at && currentGame.phase_duration_seconds) {
       const remaining = Math.max(0, Math.ceil((
-        new Date(activeGame.phase_started_at).getTime() +
-        Number(activeGame.phase_duration_seconds) * 1000 -
+        new Date(currentGame.phase_started_at).getTime() +
+        Number(currentGame.phase_duration_seconds) * 1000 -
         Date.now()
       ) / 1000))
       worldClock.textContent = String(Math.floor(remaining / 60)).padStart(2, '0') + ':' + String(remaining % 60).padStart(2, '0')
+
+      const timedPhases = new Set([
+        'category-selection','answer-writing','vote',
+        'word-selection','drawing-guessing','story',
+        'question','hero-choice','predictions','signal'
+      ])
+      if (
+        roomSession &&
+        roomSession.role === 'host' &&
+        currentGame.status === 'active' &&
+        !currentGame.phase_paused_at &&
+        timedPhases.has(currentGame.phase_key) &&
+        remaining === 0
+      ) {
+        const roundNo = Number((currentGame.public_state || {}).round_no || 0)
+        const token = [currentGame.id,currentGame.phase_key,roundNo].join(':')
+        if (autoPhaseTransitionToken !== token) {
+          autoPhaseTransitionToken = token
+          runHostGameAction('skip-stage', roomSnapshot, roomSession, async function () {
+            await refreshRoom()
+            renderRoom()
+            return roomSnapshot
+          }, showToast).catch(function (error) {
+            autoPhaseTransitionToken = null
+            showToast(error.message || 'Не удалось автоматически завершить этап.', 'error')
+          })
+        }
+      }
     }
   }
   const node = document.querySelector('[data-phase-clock]')

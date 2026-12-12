@@ -687,6 +687,9 @@ function startRoundData(snapshot) {
   if (game.game_key === 'reaction-battle') {
     const rounds = Number(game.settings && game.settings.rounds || 5)
     const signalDelay = 1600 + Math.floor(Math.random() * 2400)
+    const falseCueDelay = Math.random() < 0.28
+      ? 400 + Math.floor(Math.random() * Math.max(1, signalDelay - 900))
+      : null
     return {
       phase: 'signal',
       duration: Math.max(6, Math.ceil(signalDelay / 1000) + 4),
@@ -695,6 +698,7 @@ function startRoundData(snapshot) {
         round_no: roundNo,
         round_total: rounds,
         signal_delay_ms: signalDelay,
+        false_cue_delay_ms: falseCueDelay,
         scores,
         used_content_ids: used
       }
@@ -1166,11 +1170,25 @@ function bindReaction(root, context) {
     ? new Date(context.snapshot.currentGame.phase_started_at).getTime()
     : Date.now()
   const signalAt = phaseStart + Number(state.signal_delay_ms || 1800)
+  const falseCueAt = state.false_cue_delay_ms == null
+    ? null
+    : phaseStart + Number(state.false_cue_delay_ms)
   let signalPerformanceAt = null
+  const showFalseCue = () => {
+    if (signalPerformanceAt !== null || button.disabled) return
+    button.classList.add('is-false-cue')
+    button.textContent = 'ЛОЖНЫЙ СИГНАЛ'
+  }
   const activate = () => {
     signalPerformanceAt = performance.now()
+    button.classList.remove('is-false-cue')
     button.classList.add('is-armed')
     button.textContent = 'ЖМИ!'
+  }
+  if (falseCueAt !== null && falseCueAt < signalAt) {
+    const cueDelay = Math.max(0, falseCueAt - Date.now())
+    if (cueDelay === 0) showFalseCue()
+    else window.setTimeout(showFalseCue, cueDelay)
   }
   const delay = Math.max(0, signalAt - Date.now())
   if (delay === 0) activate()

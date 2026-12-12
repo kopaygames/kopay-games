@@ -449,17 +449,11 @@ BEGIN
     )
   ) RETURNING id INTO v_game;
 
-  BEGIN
-    PERFORM public.host_auto_select_hero_choice(v_game,1);
-  EXCEPTION WHEN raise_exception THEN
-    v_denied := true;
-  END;
-  IF NOT v_denied THEN
-    RAISE EXCEPTION 'Hero timeout fallback was allowed before the phase timer ended';
-  END IF;
+  -- HOST can intentionally skip a player-choice phase; the same secure
+  -- server-side fallback is also used automatically when the timer expires.
   UPDATE public.match_games
-  SET phase_started_at=clock_timestamp()-interval '30 seconds',
-      phase_duration_seconds=20
+  SET phase_started_at=clock_timestamp(),
+      phase_duration_seconds=30
   WHERE id=v_game;
   v_result := public.host_auto_select_hero_choice(v_game,1);
   SELECT payload INTO v_entry FROM public.game_entries

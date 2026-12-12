@@ -89,3 +89,15 @@ $$;
 
 revoke all on function public.close_room(uuid) from public, anon;
 grant execute on function public.close_room(uuid) to authenticated;
+
+-- Repair stale online flags left behind in rooms that were already closed.
+-- This only changes presence/readiness flags; no player, match, vote, or result
+-- rows are deleted or rewritten.
+update public.players p
+set is_connected = false,
+    is_ready = false
+from public.rooms r
+where r.id = p.room_id
+  and r.status = 'closed'
+  and (p.is_connected = true or p.is_ready = true);
+

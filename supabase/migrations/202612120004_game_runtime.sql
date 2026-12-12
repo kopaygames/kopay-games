@@ -980,7 +980,11 @@ begin
     where id = p_match_game_id;
   elsif p_entry_key = 'secret-word' then
     update public.match_games
-    set public_state = public_state || jsonb_build_object('word_ready', true)
+    set public_state = public_state || jsonb_build_object(
+      'word_ready',true,
+      'used_content_ids',coalesce(public_state -> 'used_content_ids','[]'::jsonb)
+        || jsonb_build_array(p_payload ->> 'word_id')
+    )
     where id = p_match_game_id;
   elsif p_entry_key = 'hero-choice' then
     update public.match_games
@@ -1946,8 +1950,15 @@ as $$
 declare
   v_room_id uuid;
   v_ids text[];
+  v_used_ids text[];
 begin
-  select m.room_id into v_room_id
+  select m.room_id,
+         array(
+           select jsonb_array_elements_text(
+             coalesce(mg.public_state -> 'used_content_ids','[]'::jsonb)
+           )
+         )
+  into v_room_id,v_used_ids
   from public.match_games mg join public.matches m on m.id=mg.match_id
   where mg.id=p_match_game_id and mg.game_key='draw-guess'
     and mg.phase_key in ('setup','word-selection')
@@ -1959,10 +1970,22 @@ begin
   from (
     select id from public.draw_word_bank
     where difficulty=p_difficulty
+      and not (id=any(coalesce(v_used_ids,'{}'::text[])))
     order by random() limit 3
   ) selected;
+
+  -- If this difficulty has fewer than three unused words, fill from the
+  -- remaining bank without repeating anything already played in this match.
   if coalesce(array_length(v_ids,1),0) < 3 then
-    raise exception 'Not enough drawing prompts for this difficulty';
+    select array_agg(id) into v_ids
+    from (
+      select id from public.draw_word_bank
+      where not (id=any(coalesce(v_used_ids,'{}'::text[])))
+      order by random() limit 3
+    ) selected;
+  end if;
+  if coalesce(array_length(v_ids,1),0) < 3 then
+    raise exception 'Not enough unused drawing prompts remain for this match';
   end if;
   update public.match_games
   set public_state=jsonb_set(public_state,'{word_option_ids}',to_jsonb(v_ids),true)
@@ -2043,7 +2066,12 @@ begin
   values(p_match_game_id,p_round_no,v_artist,'secret-word',v_word);
 
   update public.match_games
-  set public_state=public_state || jsonb_build_object('word_ready',true,'word_auto_selected',true)
+  set public_state=public_state || jsonb_build_object(
+    'word_ready',true,
+    'word_auto_selected',true,
+    'used_content_ids',coalesce(public_state -> 'used_content_ids','[]'::jsonb)
+      || jsonb_build_array(v_word_id)
+  )
   where id=p_match_game_id;
 
   return jsonb_build_object('selected',true);

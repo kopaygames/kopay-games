@@ -1004,3 +1004,252 @@ BEGIN
   END IF;
 END;
 $draw_flow$;
+
+
+-- Exercise player submissions, phase changes, reveal and server scoring in the
+-- remaining five games. These flows run against the disposable CI database.
+DO $remaining_games$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_p1_user uuid := gen_random_uuid();
+  v_p2_user uuid := gen_random_uuid();
+  v_p1 uuid;
+  v_p2 uuid;
+  v_room uuid;
+  v_match uuid;
+  v_game uuid;
+  v_data jsonb;
+  v_options jsonb;
+  v_word_id text;
+  v_answer text;
+  v_role text;
+  v_state jsonb;
+  v_points integer;
+  v_match_points numeric;
+  v_rejected boolean;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_p1_user),(v_p2_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  -- DRAW & GUESS: artist receives three private choices, selects one, and
+  -- another player submits a correct answer; artist and guesser both score.
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('981001',v_host,'in_match',2) RETURNING id INTO v_room;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p1_user,'Artist') RETURNING id INTO v_p1;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p2_user,'Guesser') RETURNING id INTO v_p2;
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['draw-guess'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'draw-guess',1,'active','word-selection',
+    jsonb_build_object('round_no',1,'artist_player_id',v_p1,'difficulty','easy'))
+  RETURNING id INTO v_game;
+
+  PERFORM public.host_prepare_draw_word_options(v_game,1,'easy');
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.get_artist_draw_word_options(v_game);
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'A non-artist player could read private drawing word options';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  v_options := public.get_artist_draw_word_options(v_game);
+  IF jsonb_array_length(v_options) <> 3 THEN
+    RAISE EXCEPTION 'The artist did not receive exactly three private word options';
+  END IF;
+  v_word_id := v_options -> 0 ->> 'id';
+  SELECT answer INTO v_answer FROM public.draw_word_bank WHERE id=v_word_id;
+  v_data := public.submit_game_entry(v_game,1,'secret-word',jsonb_build_object('word_id',v_word_id));
+  IF v_data ->> 'entry_id' IS NULL THEN
+    RAISE EXCEPTION 'The artist word selection was not saved';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_set_game_phase(v_game,'drawing-guessing',60,
+    jsonb_build_object('round_no',1,'artist_player_id',v_p1,'stage','drawing-guessing'));
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  v_data := public.submit_game_entry(v_game,1,'guess',jsonb_build_object('text',v_answer));
+  IF coalesce((v_data ->> 'is_correct')::boolean,false) IS NOT TRUE
+     OR (v_data ->> 'place')::integer <> 1 THEN
+    RAISE EXCEPTION 'A valid drawing guess was not accepted as first place';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_reveal_game_round(v_game,1);
+  PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p1;
+  IF v_points <> 1 THEN RAISE EXCEPTION 'The artist did not receive one point per correct guess'; END IF;
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p2;
+  IF v_points <> 3 THEN RAISE EXCEPTION 'The first correct guess did not receive three points'; END IF;
+
+  -- BLUFF MASTER: secret role is issued to the storyteller, the story is only
+  -- published when HOST moves to voting, and the fact appears after reveal.
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('981002',v_host,'in_match',2) RETURNING id INTO v_room;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p1_user,'Storyteller') RETURNING id INTO v_p1;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p2_user,'Detector') RETURNING id INTO v_p2;
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['bluff-master'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'bluff-master',1,'active','story',
+    jsonb_build_object('round_no',1,'storyteller_player_id',v_p1,'question','Почему у осьминога три сердца?'))
+  RETURNING id INTO v_game;
+  PERFORM public.host_prepare_bluff_fact(v_game,1,'BF-001');
+
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  PERFORM public.submit_game_entry(v_game,1,'private-role','{}'::jsonb);
+  SELECT payload ->> 'role' INTO v_role FROM public.game_entries
+  WHERE match_game_id=v_game AND round_no=1 AND player_id=v_p1 AND entry_key='private-role';
+  IF v_role NOT IN ('truth','bluff') THEN
+    RAISE EXCEPTION 'The storyteller did not receive a valid private role';
+  END IF;
+  PERFORM public.submit_game_entry(v_game,1,'story',jsonb_build_object('text','У осьминога два сердца помогают жабрам, а третье снабжает остальные органы.'));
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_reveal_bluff_story(v_game,1);
+  SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
+  IF v_state ->> 'story_text' IS NULL OR v_state ? 'revealed_fact' THEN
+    RAISE EXCEPTION 'Bluff story visibility or fact privacy is incorrect before voting';
+  END IF;
+  PERFORM public.host_set_game_phase(v_game,'vote',20,
+    v_state || jsonb_build_object('stage','vote'));
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  PERFORM public.submit_game_entry(v_game,1,'ballot',jsonb_build_object('choice',v_role));
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_reveal_game_round(v_game,1);
+  SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
+  IF v_state -> 'revealed_fact' IS NULL OR v_state ? 'truth' THEN
+    RAISE EXCEPTION 'The bluff fact was not safely revealed after voting';
+  END IF;
+  PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p1;
+  IF v_points <> 1 THEN RAISE EXCEPTION 'The storyteller did not receive one point for convincing one player'; END IF;
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p2;
+  IF v_points <> 2 THEN RAISE EXCEPTION 'The correct detective did not receive two points'; END IF;
+
+  -- QUIZ CHAOS: answer correctness stays out of the RPC response and public
+  -- state until HOST reveals the answer and explanation.
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('981003',v_host,'in_match',2) RETURNING id INTO v_room;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p1_user,'Quiz Player One') RETURNING id INTO v_p1;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p2_user,'Quiz Player Two') RETURNING id INTO v_p2;
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['quiz-chaos'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'quiz-chaos',1,'active','question',
+    '{"round_no":1,"question_id":"QZ-001","options":["A","B","C","D"],"is_bonus":false}'::jsonb)
+  RETURNING id INTO v_game;
+  PERFORM public.host_prepare_quiz_secret(v_game,1,'QZ-001');
+
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  v_data := public.submit_game_entry(v_game,1,'quiz-answer',jsonb_build_object('choice','1'));
+  IF v_data ->> 'is_correct' IS NOT NULL THEN
+    RAISE EXCEPTION 'Quiz submission RPC leaked correctness before reveal';
+  END IF;
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  PERFORM public.submit_game_entry(v_game,1,'quiz-answer',jsonb_build_object('choice','0'));
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
+  IF v_state ? 'correct_option' OR v_state ? 'revealed_explanation' THEN
+    RAISE EXCEPTION 'Quiz answer key was published before reveal';
+  END IF;
+  PERFORM public.host_reveal_game_round(v_game,1);
+  SELECT public_state INTO v_state FROM public.match_games WHERE id=v_game;
+  IF (v_state ->> 'correct_option')::integer <> 1 OR v_state ->> 'revealed_explanation' IS NULL THEN
+    RAISE EXCEPTION 'Quiz answer and explanation were not published after reveal';
+  END IF;
+  PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p1;
+  IF v_points <> 100 THEN RAISE EXCEPTION 'Correct normal quiz answer did not award 100 points'; END IF;
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p2;
+  IF v_points <> 0 THEN RAISE EXCEPTION 'Incorrect quiz answer unexpectedly awarded points'; END IF;
+
+  -- WHAT WOULD YOU DO: hero chooses privately, another player predicts, then
+  -- server awards the hero and the correct predictor their separate points.
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('981004',v_host,'in_match',2) RETURNING id INTO v_room;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p1_user,'Hero') RETURNING id INTO v_p1;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p2_user,'Predictor') RETURNING id INTO v_p2;
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['what-would-you-do'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'what-would-you-do',1,'active','hero-choice',
+    jsonb_build_object('round_no',1,'hero_player_id',v_p1,'options',jsonb_build_array('A','B','C','D')))
+  RETURNING id INTO v_game;
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  PERFORM public.submit_game_entry(v_game,1,'hero-choice',jsonb_build_object('choice','2'));
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_set_game_phase(v_game,'predictions',20,
+    jsonb_build_object('round_no',1,'hero_player_id',v_p1,'options',jsonb_build_array('A','B','C','D')));
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  PERFORM public.submit_game_entry(v_game,1,'prediction',jsonb_build_object('choice','2'));
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_reveal_game_round(v_game,1);
+  PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p1;
+  IF v_points <> 1 THEN RAISE EXCEPTION 'Hero did not receive one point for a correct prediction'; END IF;
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p2;
+  IF v_points <> 2 THEN RAISE EXCEPTION 'Correct prediction did not award two points'; END IF;
+
+  -- REACTION BATTLE: false starts are recorded with no time, valid local
+  -- reaction measurements are ranked, and only valid presses score.
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  INSERT INTO public.rooms(code,host_user_id,status,max_players)
+  VALUES('981005',v_host,'in_match',2) RETURNING id INTO v_room;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p1_user,'Too Early') RETURNING id INTO v_p1;
+  INSERT INTO public.players(room_id,user_id,nickname)
+  VALUES(v_room,v_p2_user,'On Time') RETURNING id INTO v_p2;
+  INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+  VALUES(v_room,'in_progress',ARRAY['reaction-battle'],1) RETURNING id INTO v_match;
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
+  VALUES(v_match,'reaction-battle',1,'active','signal',
+    '{"round_no":1,"round_total":3}'::jsonb)
+  RETURNING id INTO v_game;
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(v_game,1,'reaction-result',
+      jsonb_build_object('false_start',true,'reaction_ms',25));
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN RAISE EXCEPTION 'A false start with a reaction time was accepted'; END IF;
+  PERFORM public.submit_game_entry(v_game,1,'reaction-result',
+    jsonb_build_object('false_start',true,'reaction_ms',null));
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  PERFORM public.submit_game_entry(v_game,1,'reaction-result',
+    jsonb_build_object('false_start',false,'reaction_ms',125));
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  PERFORM public.host_reveal_game_round(v_game,1);
+  PERFORM public.host_finish_match_game(v_game,'[]'::jsonb);
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p1;
+  IF v_points <> 0 THEN RAISE EXCEPTION 'False start should not receive reaction points'; END IF;
+  SELECT points INTO v_points FROM public.player_game_results
+  WHERE match_game_id=v_game AND player_id=v_p2;
+  IF v_points <> 3 THEN RAISE EXCEPTION 'Fastest valid reaction did not receive three points'; END IF;
+END;
+$remaining_games$;

@@ -441,7 +441,7 @@ BEGIN
   )
   VALUES(
     v_match,'what-would-you-do',1,'active','hero-choice',
-    now() - interval '31 seconds',30,
+    clock_timestamp(),30,
     jsonb_build_object(
       'round_no',1,
       'hero_player_id',v_hero,

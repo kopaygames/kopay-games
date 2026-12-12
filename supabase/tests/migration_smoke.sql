@@ -455,7 +455,8 @@ BEGIN
     RAISE EXCEPTION 'Hero timeout fallback was allowed before the phase timer ended';
   END IF;
   UPDATE public.match_games
-  SET phase_started_at=clock_timestamp()-interval '30 seconds'
+  SET phase_started_at=clock_timestamp()-interval '30 seconds',
+      phase_duration_seconds=20
   WHERE id=v_game;
   v_result := public.host_auto_select_hero_choice(v_game,1);
   SELECT payload INTO v_entry FROM public.game_entries

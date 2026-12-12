@@ -89,6 +89,7 @@ BEGIN
     'host_reveal_bluff_story',
     'host_prepare_quiz_secret',
     'host_show_draw_hint',
+    'get_reaction_schedule',
     'host_pick_funny_prompt',
     'host_pick_adult_funny_prompt',
     'host_pick_adult_what_scenario'
@@ -1136,6 +1137,10 @@ DECLARE
   v_state jsonb;
   v_points integer;
   v_match_points numeric;
+  v_schedule_one jsonb;
+  v_schedule_two jsonb;
+  v_secret jsonb;
+  v_host_denied boolean := false;
   v_rejected boolean;
 BEGIN
   INSERT INTO auth.users(id) VALUES(v_host),(v_p1_user),(v_p2_user);
@@ -1405,10 +1410,39 @@ BEGIN
   VALUES(v_room,v_p2_user,'On Time') RETURNING id INTO v_p2;
   INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
   VALUES(v_room,'in_progress',ARRAY['reaction-battle'],1) RETURNING id INTO v_match;
-  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,public_state)
-  VALUES(v_match,'reaction-battle',1,'active','signal',
+  INSERT INTO public.match_games(match_id,game_key,position,status,phase_key,phase_started_at,phase_duration_seconds,public_state)
+  VALUES(v_match,'reaction-battle',1,'active','signal',clock_timestamp(),9,
     '{"round_no":1,"round_total":3}'::jsonb)
   RETURNING id INTO v_game;
+
+  PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
+  v_schedule_one := public.get_reaction_schedule(v_game,1);
+  SELECT payload INTO v_secret
+  FROM public.game_secrets
+  WHERE match_game_id=v_game AND round_no=1 AND secret_key='reaction-schedule';
+  IF v_secret IS NULL
+     OR v_secret ->> 'signal_at' IS NULL
+     OR (SELECT public_state ? 'reaction_schedule' FROM public.match_games WHERE id=v_game) THEN
+    RAISE EXCEPTION 'Reaction schedule was not stored privately';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_p2_user::text,false);
+  v_schedule_two := public.get_reaction_schedule(v_game,1);
+  IF v_schedule_one ->> 'signal_at' <> v_schedule_two ->> 'signal_at'
+     OR coalesce(v_schedule_one ->> 'false_cue_at','') <> coalesce(v_schedule_two ->> 'false_cue_at','') THEN
+    RAISE EXCEPTION 'Players received different reaction cue schedules';
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  BEGIN
+    PERFORM public.get_reaction_schedule(v_game,1);
+  EXCEPTION WHEN raise_exception THEN
+    v_host_denied := true;
+  END;
+  IF NOT v_host_denied THEN
+    RAISE EXCEPTION 'HOST without a player seat was allowed to receive a reaction schedule';
+  END IF;
+
   PERFORM set_config('request.jwt.claim.sub',v_p1_user::text,false);
   v_rejected := false;
   BEGIN

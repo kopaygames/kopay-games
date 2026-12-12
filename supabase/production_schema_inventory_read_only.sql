@@ -144,17 +144,6 @@ group by table_schema, table_name, grantee
 
 union all
 
-select
-  'SEQUENCE GRANT',
-  object_schema || '.' || object_name || ' -> ' || grantee,
-  'privileges=' || string_agg(privilege_type, ',' order by privilege_type)
-from information_schema.role_usage_grants
-where object_type='SEQUENCE'
-  and object_schema='public'
-group by object_schema, object_name, grantee
-
-union all
-
 -- 9) User-defined enum/domain types referenced by public tables.
 select
   'TYPE',

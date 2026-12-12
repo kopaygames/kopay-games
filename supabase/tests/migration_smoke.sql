@@ -75,3 +75,124 @@ SELECT
   (SELECT count(*) FROM draw_word_bank) AS draw_words,
   (SELECT count(*) FROM bluff_fact_bank) AS bluff_facts,
   (SELECT count(*) FROM quiz_answer_bank) AS quiz_answers;
+
+
+-- Integration smoke: score one minimal round in each mini-game. The host is
+-- authenticated but deliberately has no players row. p_results is intentionally
+-- empty to prove the database computes scores from game_entries itself.
+DO $$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_p1_user uuid := gen_random_uuid();
+  v_p2_user uuid := gen_random_uuid();
+  v_p1 uuid;
+  v_p2 uuid;
+  v_room uuid;
+  v_match uuid;
+  v_match_game uuid;
+  v_token uuid;
+  v_game record;
+  v_p1_points integer;
+  v_p2_points integer;
+  v_p1_mp numeric;
+  v_p2_mp numeric;
+BEGIN
+  INSERT INTO auth.users(id) VALUES (v_host),(v_p1_user),(v_p2_user);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+
+  FOR v_game IN
+    SELECT *
+    FROM (VALUES
+      ('funny-answers','920001',2,0,10.0,7.0),
+      ('draw-guess','920002',1,3,7.0,10.0),
+      ('bluff-master','920003',1,0,10.0,7.0),
+      ('quiz-chaos','920004',200,0,10.0,7.0),
+      ('what-would-you-do','920005',1,2,7.0,10.0),
+      ('reaction-battle','920006',3,2,10.0,7.0)
+    ) AS expected(game_key,room_code,p1_points,p2_points,p1_mp,p2_mp)
+  LOOP
+    INSERT INTO public.rooms(code,host_user_id,status,max_players)
+    VALUES(v_game.room_code,v_host,'in_match',2)
+    RETURNING id INTO v_room;
+
+    INSERT INTO public.players(room_id,user_id,nickname)
+    VALUES(v_room,v_p1_user,'Player One')
+    RETURNING id INTO v_p1;
+
+    INSERT INTO public.players(room_id,user_id,nickname)
+    VALUES(v_room,v_p2_user,'Player Two')
+    RETURNING id INTO v_p2;
+
+    INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
+    VALUES(v_room,'in_progress',ARRAY[v_game.game_key],1)
+    RETURNING id INTO v_match;
+
+    INSERT INTO public.match_games(match_id,game_key,position,status,public_state)
+    VALUES(v_match,v_game.game_key,1,'active','{"round_no":5}'::jsonb)
+    RETURNING id INTO v_match_game;
+
+    v_token := gen_random_uuid();
+
+    IF v_game.game_key='funny-answers' THEN
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload,card_token)
+      VALUES(v_match_game,1,v_p1,'answer','{"text":"A funny answer"}'::jsonb,v_token);
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,1,v_p2,'judge-vote',jsonb_build_object('card_token',v_token));
+
+    ELSIF v_game.game_key='draw-guess' THEN
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,1,v_p1,'secret-word','{"answer":"Кот"}'::jsonb);
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,1,v_p2,'guess','{"is_correct":true,"place":1}'::jsonb);
+
+    ELSIF v_game.game_key='bluff-master' THEN
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,1,v_p1,'private-role','{"role":"bluff"}'::jsonb);
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,1,v_p2,'ballot','{"choice":"truth"}'::jsonb);
+
+    ELSIF v_game.game_key='quiz-chaos' THEN
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,5,v_p1,'quiz-answer','{"is_correct":true,"choice":"1"}'::jsonb);
+
+    ELSIF v_game.game_key='what-would-you-do' THEN
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,1,v_p1,'hero-choice','{"choice":"1"}'::jsonb);
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,1,v_p2,'prediction','{"choice":"1"}'::jsonb);
+
+    ELSIF v_game.game_key='reaction-battle' THEN
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,1,v_p1,'reaction-result','{"false_start":false,"reaction_ms":100}'::jsonb);
+      INSERT INTO public.game_entries(match_game_id,round_no,player_id,entry_key,payload)
+      VALUES(v_match_game,1,v_p2,'reaction-result','{"false_start":false,"reaction_ms":200}'::jsonb);
+    END IF;
+
+    PERFORM public.host_finish_match_game(v_match_game,'[]'::jsonb);
+
+    SELECT points,match_points INTO v_p1_points,v_p1_mp
+    FROM public.player_game_results
+    WHERE match_game_id=v_match_game AND player_id=v_p1;
+
+    SELECT points,match_points INTO v_p2_points,v_p2_mp
+    FROM public.player_game_results
+    WHERE match_game_id=v_match_game AND player_id=v_p2;
+
+    IF v_p1_points <> v_game.p1_points
+       OR v_p2_points <> v_game.p2_points
+       OR v_p1_mp <> v_game.p1_mp
+       OR v_p2_mp <> v_game.p2_mp THEN
+      RAISE EXCEPTION
+        'Score mismatch for %: P1 % points/% MP, P2 % points/% MP',
+        v_game.game_key,v_p1_points,v_p1_mp,v_p2_points,v_p2_mp;
+    END IF;
+
+    IF EXISTS (
+      SELECT 1 FROM public.player_game_results
+      WHERE match_game_id=v_match_game AND player_id=v_host
+    ) THEN
+      RAISE EXCEPTION 'HOST was incorrectly included in % game results',v_game.game_key;
+    END IF;
+  END LOOP;
+END;
+$$;

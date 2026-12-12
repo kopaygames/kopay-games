@@ -526,6 +526,18 @@ BEGIN
     RAISE EXCEPTION 'Funny Answers accepted an empty answer';
   END IF;
 
+  v_rejected := false;
+  BEGIN
+    PERFORM public.submit_game_entry(
+      v_game,1,'answer',jsonb_build_object('text','хуй')
+    );
+  EXCEPTION WHEN raise_exception THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'Funny Answers accepted prohibited language';
+  END IF;
+
   v_result := public.submit_game_entry(
     v_game,1,'answer',jsonb_build_object('text','  ' || repeat('x',160) || '  ')
   );

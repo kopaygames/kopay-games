@@ -20,6 +20,8 @@ import {
   hostAdvanceMatchGame
 } from '../core/room-api.js'
 import { getGameDefinition } from './catalog.js'
+
+const reactionSchedules = new Map()
 import {
   FUNNY_CATEGORIES,
   DRAW_WORD_META,
@@ -1247,11 +1249,13 @@ function bindReaction(root, context) {
     : Date.now()
   const round = currentRound(context.snapshot)
   const scheduleKey = 'kg-reaction-schedule:' + context.snapshot.currentGame.id + ':' + round + ':' + context.session.playerId
-  let schedule = null
-  try {
-    schedule = JSON.parse(sessionStorage.getItem(scheduleKey) || 'null')
-  } catch (error) {
-    schedule = null
+  let schedule = reactionSchedules.get(scheduleKey) || null
+  if (!schedule) {
+    try {
+      schedule = JSON.parse(sessionStorage.getItem(scheduleKey) || 'null')
+    } catch (error) {
+      schedule = null
+    }
   }
   if (!schedule || schedule.phaseStart !== phaseStart) {
     const delay = 1600 + Math.floor(Math.random() * 2400)
@@ -1266,9 +1270,10 @@ function bindReaction(root, context) {
     try {
       sessionStorage.setItem(scheduleKey, JSON.stringify(schedule))
     } catch (error) {
-      // The schedule remains stable for the lifetime of this rendered controller.
+      // The in-memory map below still keeps the cue stable across re-renders.
     }
   }
+  reactionSchedules.set(scheduleKey, schedule)
   const signalAt = Number(schedule.signalAt)
   const falseCueAt = schedule.falseCueAt == null ? null : Number(schedule.falseCueAt)
   let signalPerformanceAt = null

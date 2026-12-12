@@ -3,6 +3,24 @@ DECLARE
   v_function text;
   v_policy_count integer;
 BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='rooms' AND column_name='host_age_confirmed'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='players' AND column_name='age_confirmed'
+  ) THEN
+    RAISE EXCEPTION 'Server-backed age consent columns are missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='public' AND p.proname='confirm_room_age'
+  ) THEN
+    RAISE EXCEPTION 'Server-backed age confirmation RPC is missing';
+  END IF;
+
   IF to_regclass('public.game_entries') IS NULL THEN
     RAISE EXCEPTION 'game_entries table was not created';
   END IF;
@@ -238,14 +256,14 @@ BEGIN
   INSERT INTO auth.users(id) VALUES(v_host),(v_p1_user),(v_p2_user);
   PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
 
-  INSERT INTO public.rooms(code,host_user_id,status,max_players,settings)
-  VALUES('930001',v_host,'in_match',2,'{"content_mode":"18plus"}'::jsonb)
+  INSERT INTO public.rooms(code,host_user_id,status,max_players,settings,host_age_confirmed)
+  VALUES('930001',v_host,'in_match',2,'{"content_mode":"18plus"}'::jsonb,true)
   RETURNING id INTO v_room;
 
-  INSERT INTO public.players(room_id,user_id,nickname)
-  VALUES(v_room,v_p1_user,'Player One') RETURNING id INTO v_p1;
-  INSERT INTO public.players(room_id,user_id,nickname)
-  VALUES(v_room,v_p2_user,'Player Two') RETURNING id INTO v_p2;
+  INSERT INTO public.players(room_id,user_id,nickname,age_confirmed)
+  VALUES(v_room,v_p1_user,'Player One',true) RETURNING id INTO v_p1;
+  INSERT INTO public.players(room_id,user_id,nickname,age_confirmed)
+  VALUES(v_room,v_p2_user,'Player Two',true) RETURNING id INTO v_p2;
 
   INSERT INTO public.matches(room_id,status,selected_game_keys,current_game_position)
   VALUES(v_room,'in_progress',ARRAY['funny-answers'],1) RETURNING id INTO v_match;
@@ -294,6 +312,32 @@ BEGIN
 
   IF NOT v_denied THEN
     RAISE EXCEPTION 'Family rooms must not be able to request adult prompts';
+  END IF;
+END;
+$$;
+
+-- The match trigger must refuse an 18+ match when any connected participant has not confirmed.
+DO $$
+DECLARE
+  v_host uuid := gen_random_uuid();
+  v_player_user uuid := gen_random_uuid();
+  v_room uuid;
+  v_blocked boolean := false;
+BEGIN
+  INSERT INTO auth.users(id) VALUES(v_host),(v_player_user);
+  INSERT INTO public.rooms(code,host_user_id,status,max_players,settings,host_age_confirmed)
+  VALUES('930003',v_host,'lobby',2,'{"content_mode":"18plus"}'::jsonb,false)
+  RETURNING id INTO v_room;
+  INSERT INTO public.players(room_id,user_id,nickname,is_ready,is_connected,age_confirmed)
+  VALUES(v_room,v_player_user,'Not Confirmed',true,true,false);
+  PERFORM set_config('request.jwt.claim.sub',v_host::text,false);
+  BEGIN
+    INSERT INTO public.matches(room_id,status) VALUES(v_room,'voting');
+  EXCEPTION WHEN raise_exception THEN
+    v_blocked := position('confirm' in lower(sqlerrm)) > 0;
+  END;
+  IF NOT v_blocked THEN
+    RAISE EXCEPTION '18+ match must be blocked before all age confirmations';
   END IF;
 END;
 $$;

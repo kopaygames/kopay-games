@@ -1747,7 +1747,13 @@ declare
   v_word jsonb;
 begin
   select m.room_id,(mg.public_state ->> 'artist_player_id')::uuid,
-         (mg.public_state -> 'word_option_ids' ->> 0)
+         case
+           when jsonb_typeof(mg.public_state -> 'word_option_ids')='array'
+             and jsonb_array_length(mg.public_state -> 'word_option_ids') > 0
+           then mg.public_state -> 'word_option_ids' ->>
+             floor(random() * jsonb_array_length(mg.public_state -> 'word_option_ids'))::integer
+           else null
+         end
   into v_room,v_artist,v_word_id
   from public.match_games mg join public.matches m on m.id=mg.match_id
   where mg.id=p_match_game_id
@@ -1785,6 +1791,74 @@ begin
   return jsonb_build_object('selected',true);
 end;
 $$;
+
+create or replace function public.host_auto_select_hero_choice(
+  p_match_game_id uuid,
+  p_round_no integer
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $
+declare
+  v_room uuid;
+  v_hero uuid;
+  v_options jsonb;
+  v_choice integer;
+begin
+  select m.room_id,
+         (mg.public_state ->> 'hero_player_id')::uuid,
+         mg.public_state -> 'options'
+  into v_room,v_hero,v_options
+  from public.match_games mg
+  join public.matches m on m.id=mg.match_id
+  where mg.id=p_match_game_id
+    and mg.game_key='what-would-you-do'
+    and mg.phase_key='hero-choice'
+    and mg.status='active'
+  for update of mg;
+
+  if not found or not public.is_room_host(v_room) then
+    raise exception 'Only HOST can auto-select the hero answer';
+  end if;
+
+  if exists (
+    select 1 from public.game_entries
+    where match_game_id=p_match_game_id
+      and round_no=p_round_no
+      and player_id=v_hero
+      and entry_key='hero-choice'
+  ) then
+    return jsonb_build_object('already_selected',true);
+  end if;
+
+  if v_hero is null or coalesce(jsonb_typeof(v_options),'')<>'array'
+     or coalesce(jsonb_array_length(v_options),0)<1 then
+    raise exception 'Hero choices are unavailable';
+  end if;
+
+  v_choice := floor(random()*jsonb_array_length(v_options))::integer;
+
+  insert into public.game_entries(
+    match_game_id,round_no,player_id,entry_key,payload
+  )
+  values(
+    p_match_game_id,p_round_no,v_hero,'hero-choice',
+    jsonb_build_object('choice',v_choice,'auto_selected',true)
+  )
+  on conflict(match_game_id,round_no,player_id,entry_key) do nothing;
+
+  update public.match_games
+  set public_state=public_state || jsonb_build_object(
+    'hero_choice_submitted',true,
+    'hero_choice_auto_selected',true
+  )
+  where id=p_match_game_id;
+
+  return jsonb_build_object('selected',true,'auto_selected',true);
+end;
+$;
 
 create or replace function public.get_artist_draw_word_options(p_match_game_id uuid)
 returns jsonb
@@ -2060,6 +2134,8 @@ $adult_what$;
 revoke all on function public.host_prepare_draw_word_options(uuid,integer,text) from public,anon;
 revoke all on function public.host_auto_select_artist_word(uuid,integer) from public,anon;
 grant execute on function public.host_auto_select_artist_word(uuid,integer) to authenticated;
+revoke all on function public.host_auto_select_hero_choice(uuid,integer) from public,anon;
+grant execute on function public.host_auto_select_hero_choice(uuid,integer) to authenticated;
 revoke all on function public.get_artist_draw_word_options(uuid) from public,anon;
 revoke all on function public.host_prepare_bluff_fact(uuid,integer,text) from public,anon;
 revoke all on function public.host_reveal_bluff_story(uuid,integer) from public,anon;

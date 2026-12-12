@@ -55,7 +55,10 @@ create table if not exists public.game_secrets (
   id uuid primary key default gen_random_uuid(),
   match_game_id uuid not null references public.match_games(id) on delete cascade,
   round_no integer not null check (round_no between 1 and 100),
-  secret_key text not null check (secret_key in ('quiz-answer')),
+  secret_key text not null check (secret_key in (
+    'funny-cards', 'funny-prompt', 'bluff-fact',
+    'quiz-answer', 'reaction-schedule'
+  )),
   payload jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   unique (match_game_id, round_no, secret_key)

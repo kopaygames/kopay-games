@@ -99,6 +99,7 @@ grant execute on function public.is_room_member(uuid) to authenticated;
 -- The host may inspect the vote tally, but players can only inspect their own
 -- vote rows. The host cannot submit votes because no host player row exists.
 drop policy if exists "players can read their own game picks" on public.match_game_votes;
+drop policy if exists "players and host can read game picks" on public.match_game_votes;
 create policy "players and host can read game picks"
 on public.match_game_votes for select to authenticated
 using (

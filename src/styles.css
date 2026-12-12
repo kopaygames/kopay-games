@@ -191,3 +191,317 @@ button:disabled{opacity:.35;cursor:not-allowed;transform:none!important;box-shad
 .empty-players{font-size:11px;color:#817b91;padding:15px 0}
 @media(max-width:900px){.host-layout{grid-template-columns:1fr}.host-stage-column{gap:12px}.host-room-code{padding:23px}.host-main{padding:48px 5vw 35px}}
 @media(max-width:600px){.host-heading{align-items:flex-start;flex-direction:column}.host-heading h1{font-size:42px}.host-room-code{align-items:flex-start;flex-direction:column;gap:15px}.host-code{font-size:54px}.host-capacity{align-items:flex-start;flex-direction:row;flex-wrap:wrap;width:100%;gap:8px}.host-capacity .copy-code{margin:0 0 0 auto}.timing-grid{grid-template-columns:1fr}.timing-footer{align-items:stretch;flex-direction:column}.timing-footer .primary{width:100%}.vote-summary{grid-template-columns:1fr}.vote-progress{grid-column:auto}.host-panel{padding:18px}}
+
+
+/* --------------------------------------------------------------------------
+   KOPAY GAMES v0.3 — six distinct mini-game worlds
+   -------------------------------------------------------------------------- */
+.game-shell{
+  --game-paper:#f3e5c5;--game-ink:#183f3d;--game-muted:#68706a;--game-card:#fffaf0;
+  --game-accent:#d95732;--game-line:#183f3d26;--game-accent-2:#e5ab28;
+  position:relative;isolation:isolate;overflow:hidden;width:100%;min-width:0;
+  padding:clamp(18px,2.4vw,34px);border:1px solid var(--game-line);border-radius:18px;
+  color:var(--game-ink);background:var(--game-paper);
+  box-shadow:0 18px 55px #0002;font-family:Manrope,system-ui,sans-serif;
+}
+.game-shell:before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:.22;
+  background-image:radial-gradient(circle at 1px 1px,currentColor 0.6px,transparent .7px);
+  background-size:7px 7px;
+}
+.game-shell.theme-funny{
+  --game-paper:#f3e5c5;--game-ink:#174c4a;--game-muted:#64716a;--game-card:#fff8e9;
+  --game-accent:#d95732;--game-line:#174c4a35;--game-accent-2:#e5ab28;
+  background:linear-gradient(135deg,#f3e5c5,#ead8ae);
+}
+.game-shell.theme-draw{
+  --game-paper:#f5eedc;--game-ink:#292b2a;--game-muted:#6d6c65;--game-card:#fffdf5;
+  --game-accent:#3159c9;--game-line:#292b2a2a;--game-accent-2:#ee735d;
+  background-color:#f5eedc;
+  background-image:linear-gradient(#292b2a08 1px,transparent 1px),linear-gradient(90deg,#292b2a08 1px,transparent 1px);
+  background-size:24px 24px;
+}
+.game-shell.theme-bluff{
+  --game-paper:#241b25;--game-ink:#f2e7d2;--game-muted:#c1b29d;--game-card:#332832;
+  --game-accent:#d4b989;--game-line:#d4b9894d;--game-accent-2:#9d3e50;
+  background:radial-gradient(ellipse at 50% 0%,#6d263833,transparent 50%),#241b25;
+}
+.game-shell.theme-quiz{
+  --game-paper:#2448a7;--game-ink:#fff8df;--game-muted:#d7dcf1;--game-card:#182f73;
+  --game-accent:#f2c94c;--game-line:#f2c94c66;--game-accent-2:#d64a36;
+  background:radial-gradient(ellipse at 50% 0%,#3e63c1,#183477 72%);
+}
+.game-shell.theme-what{
+  --game-paper:#e6ebdd;--game-ink:#37483f;--game-muted:#687568;--game-card:#f7f3e8;
+  --game-accent:#a7b9d2;--game-line:#37483f2d;--game-accent-2:#d69a78;
+  background:linear-gradient(135deg,#e6ebdd,#dce5d8);
+}
+.game-shell.theme-reaction{
+  --game-paper:#292b2a;--game-ink:#f5eedc;--game-muted:#b9b9ae;--game-card:#353936;
+  --game-accent:#d94a37;--game-line:#f5eedc35;--game-accent-2:#b4c83b;
+  background:linear-gradient(145deg,#353936,#202321);
+}
+.game-world-header{
+  display:flex;align-items:center;justify-content:space-between;gap:18px;
+  padding:0 0 18px;margin:0 0 22px;border-bottom:1px solid var(--game-line);
+}
+.game-world-brand{display:flex;align-items:center;gap:12px;min-width:0}
+.game-world-mark{
+  display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:12px;
+  color:var(--game-paper);background:var(--game-ink);font-weight:900;font-size:21px;
+  box-shadow:4px 4px 0 var(--game-accent);
+}
+.theme-bluff .game-world-mark,.theme-reaction .game-world-mark{color:#292b2a}
+.theme-quiz .game-world-mark{color:#2448a7}
+.game-world-brand strong{display:block;font-size:clamp(15px,1.8vw,22px);line-height:1.15;letter-spacing:-.04em}
+.game-world-brand small{display:block;margin-top:4px;color:var(--game-muted);font-size:8px;font-weight:800;letter-spacing:.18em}
+.game-world-meta{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.game-world-meta>span{
+  padding:7px 9px;border:1px solid var(--game-line);border-radius:999px;
+  font-size:8px;font-weight:900;letter-spacing:.1em;color:var(--game-muted);white-space:nowrap;
+}
+.game-world-meta .game-world-clock{
+  min-width:64px;color:var(--game-paper);background:var(--game-ink);
+  font-size:13px;font-variant-numeric:tabular-nums;text-align:center;letter-spacing:.04em;
+}
+.theme-bluff .game-world-meta .game-world-clock,.theme-reaction .game-world-meta .game-world-clock{color:#292b2a}
+.theme-quiz .game-world-meta .game-world-clock{color:#2448a7}
+.game-host-scene,.game-player-scene{min-width:0}
+.game-host-scene{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.game-prompt-card,.game-start-card,.game-finished-card,.quiz-live-board,.what-story-card,.reaction-arena{
+  position:relative;overflow:hidden;padding:clamp(20px,3vw,34px);border:1px solid var(--game-line);
+  border-radius:15px;background:var(--game-card);box-shadow:0 7px 0 #0000000b;
+}
+.game-prompt-card>span:first-child,.game-start-card>.mascot-label,.game-finished-card>span:first-child,
+.game-player-task>span:first-child,.game-player-wait>span:first-child,.reaction-arena-top,
+.quiz-question-top{
+  display:block;color:var(--game-accent);font-size:9px;font-weight:900;letter-spacing:.17em;text-transform:uppercase;
+}
+.game-prompt-card h2,.game-start-card h2,.game-finished-card h2,.quiz-live-board h2,.what-story-card h2{
+  margin:13px 0 12px;font-size:clamp(25px,4vw,48px);line-height:1.05;letter-spacing:-.065em;font-weight:900;
+}
+.game-prompt-card p,.game-start-card p,.game-finished-card p,.what-story-card p{
+  margin:12px 0 0;color:var(--game-muted);font-size:clamp(12px,1.3vw,15px);line-height:1.75;
+}
+.game-action-primary,.game-action-secondary,.game-action-quiet{
+  min-height:44px;padding:12px 17px;border-radius:9px;border:1px solid transparent;
+  cursor:pointer;font-size:11px;font-weight:900;letter-spacing:.03em;transition:transform .16s,box-shadow .16s,background .16s;
+}
+.game-action-primary{color:var(--game-paper);background:var(--game-ink);box-shadow:0 4px 0 var(--game-accent)}
+.game-action-primary:hover,.game-action-secondary:hover,.game-action-quiet:hover{transform:translateY(-2px)}
+.game-action-secondary{color:var(--game-ink);background:transparent;border-color:var(--game-line)}
+.game-action-quiet{color:var(--game-muted);background:transparent;border-color:var(--game-line)}
+.theme-bluff .game-action-primary,.theme-reaction .game-action-primary{color:#292b2a}
+.theme-quiz .game-action-primary{color:#2448a7}
+.theme-funny .game-action-primary{background:#174c4a}
+.theme-draw .game-action-primary{background:#292b2a}
+.theme-what .game-action-primary{background:#37483f}
+.game-host-controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:16px}
+.game-host-controls button:first-child{min-width:min(280px,100%)}
+.game-mascot-quote{
+  display:flex;align-items:center;gap:11px;margin-top:16px;padding:11px 14px;
+  border:1px dashed var(--game-line);border-radius:12px;color:var(--game-muted);
+}
+.game-mascot-avatar{
+  display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:50%;
+  color:var(--game-paper);background:var(--game-accent);font-weight:900;
+}
+.theme-bluff .game-mascot-avatar,.theme-reaction .game-mascot-avatar{color:#292b2a}
+.game-mascot-quote strong{display:block;color:var(--game-ink);font-size:10px}
+.game-mascot-quote p{margin:2px 0 0;font-size:10px;line-height:1.5}
+.game-scoreboard{margin-top:16px;padding:15px 17px;border:1px solid var(--game-line);border-radius:12px;background:#ffffff30}
+.theme-bluff .game-scoreboard,.theme-quiz .game-scoreboard,.theme-reaction .game-scoreboard{background:#00000018}
+.game-section-label{margin-bottom:9px;color:var(--game-muted);font-size:8px;font-weight:900;letter-spacing:.16em}
+.game-score-row{display:grid;grid-template-columns:30px minmax(0,1fr) auto;align-items:center;gap:9px;padding:8px 0;border-top:1px solid var(--game-line)}
+.game-score-rank{color:var(--game-accent);font-size:10px;font-weight:900;font-variant-numeric:tabular-nums}
+.game-score-row strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.game-score-row b{min-width:28px;color:var(--game-accent);font-size:15px;text-align:right}
+.game-host-footer,.game-player-footer{
+  margin-top:17px;padding-top:12px;border-top:1px solid var(--game-line);
+  color:var(--game-muted);font-size:8px;font-weight:900;letter-spacing:.14em;text-align:center;
+}
+.game-player-shell{max-width:780px;margin:0 auto}
+.game-player-scene{display:grid;place-items:center;min-height:320px}
+.game-player-shell .game-player-scene{min-height:calc(100dvh - 220px)}
+.game-player-task,.game-player-wait{
+  width:min(100%,760px);padding:clamp(18px,3vw,30px);border:1px solid var(--game-line);
+  border-radius:15px;background:var(--game-card);
+}
+.game-player-wait{text-align:center}
+.game-player-task h2,.game-player-wait h2{
+  margin:10px 0 14px;font-size:clamp(23px,3.8vw,40px);line-height:1.1;letter-spacing:-.06em;
+}
+.game-player-task p,.game-player-wait p{
+  color:var(--game-muted);font-size:11px;line-height:1.7;margin:12px 0 0;
+}
+.game-choice-list,.game-category-grid,.game-word-options,.game-ballot-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:18px 0;
+}
+.game-choice-button,.game-category-button,.game-word-button,.game-ballot{
+  display:flex;align-items:center;gap:11px;min-height:66px;padding:13px;text-align:left;
+  color:var(--game-ink);background:var(--game-paper);border:1px solid var(--game-line);
+  border-radius:10px;cursor:pointer;transition:transform .15s,border-color .15s,background .15s;
+}
+.game-choice-button:hover,.game-category-button:hover,.game-word-button:hover,.funny-player-card:hover{
+  transform:translateY(-2px);border-color:var(--game-accent);
+}
+.game-choice-button.is-selected,.game-category-button.is-selected,.game-word-button.is-selected{
+  border-color:var(--game-accent);box-shadow:inset 0 0 0 1px var(--game-accent);background:#ffffff80;
+}
+.game-choice-button>span,.game-category-button>span,.funny-player-card>span{
+  display:grid;place-items:center;width:27px;height:27px;flex:none;border-radius:7px;
+  color:var(--game-paper);background:var(--game-ink);font-size:10px;font-weight:900;
+}
+.theme-bluff .game-choice-button>span,.theme-reaction .game-choice-button>span,
+.theme-bluff .game-category-button>span,.theme-reaction .game-category-button>span{color:#292b2a}
+.theme-quiz .game-choice-button>span,.theme-quiz .game-category-button>span{color:#2448a7}
+.game-choice-button strong,.game-category-button strong,.game-word-button strong{font-size:12px;line-height:1.4}
+.game-category-button{flex-direction:column;align-items:flex-start;min-height:80px}
+.game-category-button>span{font-size:17px}
+.game-word-button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:86px}
+.game-word-button small{color:var(--game-muted);font-size:8px;letter-spacing:.12em;text-transform:uppercase}
+.game-entry-form{display:grid;gap:10px;margin:16px 0 0}
+.game-textarea{
+  width:100%;min-height:105px;resize:vertical;padding:14px;border:1px solid var(--game-line);
+  border-radius:10px;outline:none;color:var(--game-ink);background:var(--game-paper);
+  font:500 14px/1.6 Manrope,system-ui,sans-serif;
+}
+.game-textarea:focus{border-color:var(--game-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--game-accent) 15%,transparent)}
+.game-entry-form .game-action-primary{justify-self:start;min-width:170px}
+.funny-card-grid,.funny-player-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:18px 0}
+.funny-answer-card,.funny-player-card{
+  min-width:0;min-height:95px;padding:16px;border:1px solid var(--game-line);border-radius:11px;
+  color:var(--game-ink);background:var(--game-paper);
+}
+.funny-answer-card>span{color:var(--game-accent);font-size:10px;font-weight:900}
+.funny-answer-card p,.funny-player-card p{margin:8px 0 0;font-size:13px;line-height:1.6}
+.funny-player-card{display:flex;align-items:flex-start;gap:10px;text-align:left;cursor:pointer;transition:transform .15s,border-color .15s}
+.game-live-drawing{
+  display:block;width:100%;max-height:430px;margin:18px 0;border:1px solid var(--game-line);
+  border-radius:12px;background:#fffdf5;box-shadow:inset 0 0 0 8px #fffdf5;
+}
+.game-public-note{
+  margin:14px 0;padding:12px 15px;border-left:4px solid var(--game-accent);
+  color:var(--game-ink);background:color-mix(in srgb,var(--game-accent) 12%,var(--game-card));
+  font-size:11px;line-height:1.7;font-weight:700;
+}
+.game-result-card{border:2px solid var(--game-accent)}
+.game-fact-card{
+  margin:14px 0;padding:20px;border:1px solid var(--game-line);border-left:5px solid var(--game-accent);
+  border-radius:9px;background:var(--game-paper);color:var(--game-ink);
+  font-family:Georgia,serif;font-size:clamp(16px,2vw,24px);line-height:1.6;
+}
+.game-ballot{justify-content:center;min-height:72px;font-size:13px;font-weight:900;letter-spacing:.1em}
+.game-ballot.truth{border-color:#53866b;background:#dcebdd}
+.game-ballot.bluff{border-color:#9d5260;background:#f0d9d7}
+.quiz-live-board{border:4px solid var(--game-accent);box-shadow:0 7px 0 var(--game-accent-2)}
+.quiz-question-top{display:flex;justify-content:space-between;align-items:center;color:var(--game-accent)}
+.quiz-question-top strong{padding:7px 10px;background:var(--game-accent-2);color:#2448a7;border-radius:4px}
+.quiz-question-top em{font-style:normal;color:var(--game-muted)}
+.quiz-options-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:18px}
+.quiz-option{display:flex;align-items:center;gap:11px;min-height:62px;padding:13px;border:1px solid #f2c94c55;border-radius:8px;background:#ffffff12;color:var(--game-ink)}
+.quiz-option b{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:5px;color:#2448a7;background:#f2c94c}
+.quiz-option span{font-size:12px;line-height:1.5}
+.quiz-correct-answer{margin-top:18px;padding:15px;background:#f2c94c;color:#243b72;font-size:12px;font-weight:900}
+.quiz-correct-answer p{margin:7px 0 0;font-weight:600;line-height:1.6}
+.what-story-card{border:2px dashed #7b8b73;background:#f7f3e8;box-shadow:7px 7px 0 #a7b9d255}
+.what-option-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:18px 0}
+.what-option{display:flex;align-items:center;gap:10px;min-height:55px;padding:12px;border-radius:9px;background:#e6ebdd;color:#37483f;font-size:12px;line-height:1.5}
+.what-option span{font-weight:900;color:#a86f57}
+.reaction-arena{border:2px solid var(--game-accent);background:#202321;text-align:center}
+.reaction-arena-top{display:flex;align-items:center;justify-content:space-between;color:var(--game-accent-2)}
+.reaction-arena-top strong{color:var(--game-paper)}
+.reaction-signal-board{
+  display:grid;place-items:center;min-height:150px;margin:18px 0;padding:25px;
+  border:2px dashed var(--game-accent-2);border-radius:14px;
+  color:var(--game-paper);background:repeating-linear-gradient(135deg,#ffffff06 0 10px,#00000008 10px 20px);
+  font-size:clamp(18px,3vw,32px);font-weight:900;letter-spacing:.12em;
+}
+.reaction-results-preview{display:grid;gap:7px;margin-top:14px}
+.reaction-result-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;background:#ffffff0b;border:1px solid #ffffff20;color:var(--game-paper);font-size:11px}
+.reaction-result-row span{color:var(--game-accent-2);font-weight:900;font-variant-numeric:tabular-nums}
+.reaction-player-task{text-align:center}
+.reaction-press-button{
+  display:grid;place-items:center;width:min(100%,420px);min-height:190px;margin:22px auto 10px;
+  border:7px solid #f5eedc;border-radius:16px;background:#d94a37;color:#fff8e9;
+  box-shadow:0 8px 0 #8e2c22,0 16px 35px #0003;cursor:pointer;
+  font-size:clamp(24px,5vw,42px);font-weight:1000;letter-spacing:.08em;
+  transition:background .08s,transform .08s,box-shadow .08s;
+}
+.reaction-press-button.is-armed{
+  background:#b4c83b;color:#292b2a;border-color:#e6edb8;
+  box-shadow:0 8px 0 #718225,0 16px 35px #0003;
+}
+.reaction-press-button:active{transform:translateY(5px);box-shadow:0 3px 0 #0005}
+.reaction-press-button:disabled{opacity:.7}
+.game-guess-correct>span{display:inline-grid;place-items:center;width:54px;height:54px;border-radius:50%;background:#71a77d;color:#fff;font-size:30px;font-weight:900}
+.drawing-tool-panel{width:100%}
+.artist-drawing-canvas{
+  display:block;width:100%;height:auto;max-height:55vh;aspect-ratio:3/2;touch-action:none;
+  margin:14px 0;border:2px solid #292b2a33;border-radius:8px;background:#fffdf5;
+}
+.drawing-tools{display:grid;gap:11px}
+.drawing-colors,.drawing-size,.drawing-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.drawing-color{
+  width:29px;height:29px;padding:0;border:2px solid #292b2a30;border-radius:50%;
+  background:var(--swatch);cursor:pointer;
+}
+.drawing-color.is-active{outline:3px solid #3159c9;outline-offset:2px}
+.drawing-size button,.drawing-actions button{
+  min-height:34px;padding:7px 11px;border:1px solid var(--game-line);border-radius:7px;
+  color:var(--game-ink);background:var(--game-paper);font-size:10px;font-weight:800;cursor:pointer;
+}
+.drawing-size button.is-active,.drawing-actions button.is-active{border-color:var(--game-accent);background:color-mix(in srgb,var(--game-accent) 15%,var(--game-paper))}
+.game-player-mascot{margin-top:13px;color:var(--game-muted);font-size:10px;line-height:1.6;text-align:center}
+.game-player-mascot strong{color:var(--game-ink)}
+.game-player-footer{margin-top:15px}
+.theme-bluff .game-fact-card{color:#f2e7d2;background:#332832}
+.theme-bluff .game-ballot{color:#241b25}
+.theme-quiz .game-fact-card{color:#2448a7}
+.theme-reaction .game-player-task,.theme-reaction .game-player-wait{background:#353936}
+@media(max-width:900px){
+  .game-shell{padding:18px}
+  .game-player-shell .game-player-scene{min-height:calc(100dvh - 205px)}
+}
+@media(max-width:600px){
+  .game-shell{padding:14px;border-radius:13px}
+  .game-world-header{align-items:flex-start;flex-direction:column;gap:12px;padding-bottom:13px;margin-bottom:14px}
+  .game-world-meta{justify-content:flex-start;width:100%;gap:6px}
+  .game-world-meta>span{font-size:7px;padding:6px 8px}
+  .game-world-meta .game-world-clock{margin-left:auto}
+  .game-world-mark{width:36px;height:36px}
+  .game-host-controls{display:grid;grid-template-columns:1fr 1fr}
+  .game-host-controls button:first-child{grid-column:1/-1;width:100%}
+  .game-host-controls button{width:100%;padding:11px 8px;font-size:10px}
+  .game-mascot-quote{padding:9px 10px}
+  .game-scoreboard{padding:12px}
+  .game-player-shell .game-player-scene{min-height:calc(100dvh - 190px)}
+  .game-choice-list,.game-category-grid,.game-word-options,.game-ballot-grid,
+  .funny-card-grid,.funny-player-cards,.quiz-options-grid,.what-option-grid{grid-template-columns:1fr}
+  .game-prompt-card,.game-start-card,.game-finished-card,.quiz-live-board,.what-story-card,.reaction-arena{padding:17px}
+  .game-player-task,.game-player-wait{padding:17px}
+  .game-action-primary,.game-action-secondary,.game-action-quiet{min-height:45px}
+  .reaction-press-button{min-height:165px;border-width:5px}
+  .funny-answer-card,.funny-player-card{min-height:70px}
+}
+
+/* Finishing touches for game cards and the false cue in Reaction Battle. */
+.game-final-scores{display:grid;gap:2px;margin:17px 0}
+.quiz-player-task .game-choice-button{min-height:76px;background:#1a347d;color:#fff8df;border-color:#f2c94c55}
+.quiz-player-task .game-choice-button>span{background:#f2c94c;color:#2448a7}
+.quiz-player-task .game-choice-button.is-selected{background:#3159b8;border-color:#f2c94c}
+.drawing-actions .drawing-eraser.is-active{background:#3159c9;color:#fff;border-color:#3159c9}
+.reaction-press-button.is-false-cue{
+  background:#d94a37;color:#fff8e9;border-color:#f08d7e;
+  box-shadow:0 8px 0 #8e2c22,0 0 0 7px #d94a3722,0 16px 35px #0003;
+  animation:false-cue-shake .18s ease-in-out 2;
+}
+@keyframes false-cue-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+
+.quiz-visual-prompt{
+  display:grid;place-items:center;min-height:104px;margin:18px 0 12px;padding:18px;
+  border:2px dashed var(--game-accent-2);border-radius:12px;
+  color:var(--game-ink);background:#fff8dc;font-size:clamp(30px,5vw,48px);
+  letter-spacing:.12em;text-align:center;line-height:1.35;
+}
+.quiz-question-top>span{font-size:10px;font-weight:900;letter-spacing:.13em}

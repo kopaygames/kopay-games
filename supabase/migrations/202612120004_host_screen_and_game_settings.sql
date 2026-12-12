@@ -1,5 +1,5 @@
 -- KOPAY GAMES v0.2 — HOST is a spectator/controller, not a player.
--- Apply after 202612120001_initial_schema.sql and 202612120002_room_lifecycle.sql.
+-- Apply after 202612120003_host_and_game_timing.sql.
 
 -- ---------------------------------------------------------------------------
 -- Room settings and synchronized phase timer columns
@@ -16,14 +16,16 @@ alter table public.match_games
   add column if not exists phase_key text,
   add column if not exists phase_started_at timestamptz,
   add column if not exists phase_duration_seconds integer
-    check (phase_duration_seconds is null or phase_duration_seconds between 1 and 600);
+    check (phase_duration_seconds is null or phase_duration_seconds between 3 and 300);
 
--- Remove the old HOST-as-player row from rooms created by v0.1.
+-- Remove only explicitly marked legacy HOST player rows.
+-- Never delete a regular guest row merely because its user also owns the room.
 -- Existing guest players and the room code are preserved.
 delete from public.players p
 using public.rooms r
 where p.room_id = r.id
-  and p.user_id = r.host_user_id;
+  and p.user_id = r.host_user_id
+  and p.is_host = true;
 
 -- ---------------------------------------------------------------------------
 -- HOST is considered a room member for RLS reads, but never appears in players.
@@ -52,6 +54,7 @@ $$;
 
 -- HOST may see all submissions/votes for the public game screen.
 drop policy if exists "players can read their own game votes" on public.game_votes;
+drop policy if exists "players and host can read game votes" on public.game_votes;
 create policy "players and host can read game votes"
 on public.game_votes for select to authenticated
 using (
@@ -67,6 +70,7 @@ using (
 );
 
 drop policy if exists "players can read revealed or own submissions" on public.game_submissions;
+drop policy if exists "players and host can read submissions" on public.game_submissions;
 create policy "players and host can read submissions"
 on public.game_submissions for select to authenticated
 using (
@@ -91,7 +95,7 @@ using (
   )
 );
 
-drop policy if exists "players can read their own game picks" on public.match_game_votes;
+drop policy if exists "players and host can read game picks" on public.match_game_votes;
 create policy "players and host can read game picks"
 on public.match_game_votes for select to authenticated
 using (
@@ -116,23 +120,25 @@ immutable
 set search_path = public, pg_temp
 as $$
   select jsonb_build_object(
-    'funny_answers', jsonb_build_object(
-      'answer_seconds', 60, 'vote_seconds', 20
-    ),
-    'draw_guess', jsonb_build_object(
-      'draw_seconds', 60, 'guess_seconds', 45
-    ),
-    'bluff_master', jsonb_build_object(
-      'answer_seconds', 60, 'vote_seconds', 20
-    ),
-    'quiz_chaos', jsonb_build_object(
-      'question_seconds', 15, 'question_count', 10
-    ),
-    'what_would_you_do', jsonb_build_object(
-      'choice_seconds', 20, 'prediction_seconds', 20
-    ),
-    'reaction_battle', jsonb_build_object(
-      'attempts', 5, 'rounds', 5
+    'game_durations', jsonb_build_object(
+      'funny-answers', jsonb_build_object(
+        'answer_seconds', 60, 'vote_seconds', 20
+      ),
+      'draw-guess', jsonb_build_object(
+        'draw_seconds', 60, 'guess_seconds', 45
+      ),
+      'bluff-master', jsonb_build_object(
+        'answer_seconds', 45, 'vote_seconds', 20
+      ),
+      'quiz-chaos', jsonb_build_object(
+        'question_seconds', 15, 'question_count', 10
+      ),
+      'what-would-you-do', jsonb_build_object(
+        'choice_seconds', 20, 'prediction_seconds', 20
+      ),
+      'reaction-battle', jsonb_build_object(
+        'rounds', 5
+      )
     )
   );
 $$;
@@ -231,44 +237,88 @@ security definer
 set search_path = public, auth, pg_temp
 as $$
 declare
-  v_saved jsonb;
+  v_games jsonb := p_settings -> 'game_durations';
+  v_game_count integer;
+  v_key text;
+  v_field text;
+  v_value text;
+  v_allowed integer[];
+  v_fields jsonb;
+  v_result jsonb;
 begin
-  if jsonb_typeof(p_settings) <> 'object' then
-    raise exception 'Settings must be a JSON object';
-  end if;
-
-  if not exists (
-    select 1
-    from public.rooms
-    where id = p_room_id
-      and host_user_id = auth.uid()
-      and status = 'lobby'
-  ) then
-    raise exception 'Only HOST can change settings while the room is in lobby';
-  end if;
-
-  if coalesce((p_settings #>> '{funny_answers,answer_seconds}')::integer, 60) not between 15 and 180
-    or coalesce((p_settings #>> '{funny_answers,vote_seconds}')::integer, 20) not between 10 and 90
-    or coalesce((p_settings #>> '{draw_guess,draw_seconds}')::integer, 60) not between 15 and 180
-    or coalesce((p_settings #>> '{draw_guess,guess_seconds}')::integer, 45) not between 10 and 120
-    or coalesce((p_settings #>> '{bluff_master,answer_seconds}')::integer, 60) not between 15 and 180
-    or coalesce((p_settings #>> '{bluff_master,vote_seconds}')::integer, 20) not between 10 and 90
-    or coalesce((p_settings #>> '{quiz_chaos,question_seconds}')::integer, 15) not between 5 and 60
-    or coalesce((p_settings #>> '{quiz_chaos,question_count}')::integer, 10) not between 3 and 30
-    or coalesce((p_settings #>> '{what_would_you_do,choice_seconds}')::integer, 20) not between 10 and 90
-    or coalesce((p_settings #>> '{what_would_you_do,prediction_seconds}')::integer, 20) not between 10 and 90
-    or coalesce((p_settings #>> '{reaction_battle,attempts}')::integer, 5) not between 1 and 10
-    or coalesce((p_settings #>> '{reaction_battle,rounds}')::integer, 5) not between 1 and 10
-  then
-    raise exception 'One or more game settings are outside the allowed limits';
-  end if;
-
-  update public.rooms
-  set settings = public.default_game_settings() || p_settings
+  select coalesce(settings,'{}'::jsonb) into v_result
+  from public.rooms
   where id = p_room_id
-  returning settings into v_saved;
+    and host_user_id = auth.uid()
+    and status = 'lobby'
+  for update;
 
-  return v_saved;
+  if not found then
+    raise exception 'Only HOST can edit settings before the match';
+  end if;
+
+  if v_games is null or jsonb_typeof(v_games) <> 'object' then
+    raise exception 'Invalid game timing settings';
+  end if;
+
+  select count(*) into v_game_count from jsonb_object_keys(v_games);
+  if v_game_count <> 6 or not (v_games ?& array[
+    'funny-answers','draw-guess','bluff-master',
+    'quiz-chaos','what-would-you-do','reaction-battle'
+  ]) then
+    raise exception 'Timing settings must include all six games';
+  end if;
+
+  for v_key,v_fields in select key,value from jsonb_each(v_games)
+  loop
+    if v_key not in (
+      'funny-answers','draw-guess','bluff-master',
+      'quiz-chaos','what-would-you-do','reaction-battle'
+    ) or jsonb_typeof(v_fields) <> 'object' then
+      raise exception 'Invalid timing options for game %',v_key;
+    end if;
+
+    for v_field,v_value in select key,value #>> '{}' from jsonb_each(v_fields)
+    loop
+      if v_value !~ '^[0-9]+$' then
+        raise exception 'Timing values must be whole numbers';
+      end if;
+
+      if v_key='funny-answers' and v_field='answer_seconds' then
+        v_allowed := array[30,45,60,90];
+      elsif v_key='funny-answers' and v_field='vote_seconds' then
+        v_allowed := array[15,20,30];
+      elsif v_key='draw-guess' and v_field='draw_seconds' then
+        v_allowed := array[30,45,60,90];
+      elsif v_key='draw-guess' and v_field='guess_seconds' then
+        v_allowed := array[15,30,45,60];
+      elsif v_key='bluff-master' and v_field='answer_seconds' then
+        v_allowed := array[30,45,60,90];
+      elsif v_key='bluff-master' and v_field='vote_seconds' then
+        v_allowed := array[15,20,30];
+      elsif v_key='quiz-chaos' and v_field='question_seconds' then
+        v_allowed := array[10,15,20,30];
+      elsif v_key='quiz-chaos' and v_field='question_count' then
+        v_allowed := array[5,10,15];
+      elsif v_key='what-would-you-do' and v_field='choice_seconds' then
+        v_allowed := array[15,20,30];
+      elsif v_key='what-would-you-do' and v_field='prediction_seconds' then
+        v_allowed := array[15,20,30];
+      elsif v_key='reaction-battle' and v_field='rounds' then
+        v_allowed := array[3,5,7];
+      else
+        raise exception 'Unknown timing option % for game %',v_field,v_key;
+      end if;
+
+      if not (v_value::integer = any(v_allowed)) then
+        raise exception 'Unsupported value % for %.%',v_value,v_key,v_field;
+      end if;
+    end loop;
+  end loop;
+
+  v_result := v_result || jsonb_build_object('game_durations',v_games);
+  update public.rooms set settings=v_result where id=p_room_id;
+  return v_result;
 end;
 $$;
 
@@ -411,7 +461,7 @@ begin
     p_match_id,
     g.game_key,
     g.ordinality::smallint,
-    coalesce(v_settings -> g.game_key, '{}'::jsonb)
+    coalesce(v_settings -> 'game_durations' -> g.game_key, v_settings -> g.game_key, '{}'::jsonb)
   from unnest(v_selected) with ordinality as g(game_key, ordinality);
 
   return jsonb_build_object(
@@ -441,8 +491,8 @@ begin
     raise exception 'Invalid phase key';
   end if;
 
-  if p_duration_seconds not between 1 and 600 then
-    raise exception 'Phase duration must be between 1 and 600 seconds';
+  if p_duration_seconds not between 3 and 300 then
+    raise exception 'Phase duration must be between 3 and 300 seconds';
   end if;
 
   select m.room_id into v_room_id
